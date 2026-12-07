@@ -1,17 +1,24 @@
 import { api } from "../lib/api";
+import { useReorder } from "../lib/reorder";
 import { panesOf, surfaceTitle, useStore } from "../state/store";
 import type { Workspace } from "../types";
 
 export function TabBar({ ws }: { ws: Workspace }) {
   const model = useStore((s) => s.model);
+  const reorder = useReorder("x", (from, to) => {
+    const s = ws.surfaces[from];
+    if (s) api.moveSurface(ws.id, s.id, to);
+  });
   return (
-    <div className="tabbar" role="tablist" aria-label="Tabs">
+    <div className="tabbar" role="tablist" aria-label="Tabs" ref={reorder.container}>
       {ws.surfaces.map((s, i) => {
         const unread = panesOf(s.root).some((p) => model.panes[p]?.unread);
         return (
           <div
             key={s.id}
-            className={`tab ${s.id === ws.active_surface ? "active" : ""} ${unread ? "unread" : ""}`}
+            className={`tab ${s.id === ws.active_surface ? "active" : ""} ${unread ? "unread" : ""} ${reorder.itemClass(i, ws.surfaces.length)}`}
+            data-reorder-index={i}
+            onPointerDown={(e) => reorder.onPointerDown(i, e)}
             role="tab"
             tabIndex={s.id === ws.active_surface ? 0 : -1}
             aria-selected={s.id === ws.active_surface}

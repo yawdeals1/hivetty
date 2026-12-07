@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { BrowserProfile, ImportReport, Pane } from "../types";
 import { api } from "../lib/api";
 import { useStore } from "../state/store";
+import { toggleBrowserFullscreen } from "../lib/fullscreen";
 
 export function BrowserPane({ pane, focused, multi }: { pane: Pane; focused: boolean; multi: boolean }) {
   const slot = useRef<HTMLDivElement>(null);
@@ -14,6 +15,10 @@ export function BrowserPane({ pane, focused, multi }: { pane: Pane; focused: boo
   // Native webviews always draw above the HTML UI, so hide them while any overlay is open.
   const overlay = useStore((s) => s.overlay !== null || s.menuOpen);
   const flash = useStore((s) => s.flashPane === pane.id);
+  const fs = useStore((s) => s.fullscreen);
+  const isFull = fs?.pane === pane.id;
+  // Another pane is full-screen: this native webview would draw over it.
+  const covered = fs !== null && !isFull;
   const menuOpen = suggests.length > 0 || importing;
 
   useEffect(() => {
@@ -42,7 +47,7 @@ export function BrowserPane({ pane, focused, multi }: { pane: Pane; focused: boo
   }, [draft, editing, url]);
 
   // Native webviews draw above HTML, so hide while an overlay OR our own dropdown/menu is open.
-  const hideWebview = overlay || menuOpen;
+  const hideWebview = overlay || menuOpen || covered;
 
   // Keep the native webview glued to the placeholder's rect.
   useEffect(() => {
@@ -73,7 +78,7 @@ export function BrowserPane({ pane, focused, multi }: { pane: Pane; focused: boo
     api.browserNavigate(pane.id, target).then(() => api.browserFocus(pane.id));
   };
 
-  const cls = ["pane", "browser-pane", focused && multi ? "focused" : "", pane.unread ? "unread" : "", flash ? "flash" : ""].join(" ");
+  const cls = ["pane", "browser-pane", focused && multi ? "focused" : "", pane.unread ? "unread" : "", flash ? "flash" : "", isFull ? "fullscreen" : "", isFull && fs.page ? "page-fullscreen" : ""].join(" ");
 
   return (
     <div className={cls} onMouseDown={() => !focused && api.focusPane(pane.id)}>
@@ -132,6 +137,14 @@ export function BrowserPane({ pane, focused, multi }: { pane: Pane; focused: boo
         </div>
         <button title="Import from Chrome/Edge" className={importing ? "on" : ""} onClick={() => setImporting((v) => !v)}>⬇</button>
         <button title="Developer tools" onClick={() => api.browserDevtools(pane.id)}>⚙</button>
+        <button
+          title={isFull ? "Exit fullscreen (F11 or Esc)" : "Fullscreen (F11)"}
+          aria-label={isFull ? "Exit fullscreen" : "Fullscreen"}
+          aria-pressed={isFull}
+          onClick={() => toggleBrowserFullscreen(pane.id)}
+        >
+          {isFull ? "🗗" : "⛶"}
+        </button>
         <button title="Close browser pane (Ctrl+Shift+W)" onClick={() => api.closePane(pane.id)}>×</button>
       </div>
       {importing && <ImportMenu pane={pane.id} onClose={() => setImporting(false)} />}

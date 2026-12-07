@@ -70,6 +70,10 @@ export const api = {
   browserImport: (pane: Id, profile: string, opts: { cookies?: boolean; history?: boolean; domains?: string[] } = {}) =>
     invoke<ImportReport>("browser_import", { pane, profile, cookies: opts.cookies ?? true, history: opts.history ?? true, domains: opts.domains ?? [] }),
   newSshWorkspace: (host: string, command?: string) => invoke<[Id, Id]>("new_ssh_workspace", { host, command }),
+  setWindowFullscreen: (on: boolean) => invoke("set_window_fullscreen", { on }),
+  browserExitFullscreen: (pane: Id) => invoke("browser_exit_fullscreen", { pane }),
+  panePasteClipboard: (pane: Id) => invoke<string | null>("pane_paste_clipboard", { pane }),
+  moveSurface: (workspace: Id, surface: Id, to: number) => invoke("move_surface", { workspace, surface, to }),
   paneDropFiles: (pane: Id, paths: string[]) => invoke("pane_drop_files", { pane, paths }),
   hostStatus: () => invoke<HostStatus>("host_status"),
   hostStop: () => invoke("host_stop"),

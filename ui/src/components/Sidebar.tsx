@@ -1,17 +1,21 @@
-import { useState } from "react";
+import { useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api } from "../lib/api";
 import { paneLabel, panesOf, shortPath, useStore, workspaceUnread } from "../state/store";
 import type { Model, Workspace } from "../types";
 import { openPort, openUrl } from "../lib/open";
 import { AttentionMenu } from "./AttentionMenu";
 import { chordsFor, prettyChord } from "../lib/keymap";
+import { useReorder } from "../lib/reorder";
 
 const COLORS = ["", "#f5b53d", "#5fa8ff", "#8fd18b", "#ef6b73", "#c98bf5", "#5fd1d1"];
 
 export function Sidebar() {
   const model = useStore((s) => s.model);
   const info = useStore((s) => s.info);
-  const [dragId, setDragId] = useState<string | null>(null);
+  const reorder = useReorder("y", (from, to) => {
+    const w = useStore.getState().model.workspaces[from];
+    if (w) api.moveWorkspace(w.id, to);
+  });
   const [menu, setMenu] = useState(false);
 
   return (
@@ -43,19 +47,15 @@ export function Sidebar() {
           )}
         </div>
       </div>
-      <div className="ws-list">
+      <div className="ws-list" ref={reorder.container}>
         {model.workspaces.map((w, i) => (
           <WorkspaceItem
             key={w.id}
             ws={w}
             index={i}
             model={model}
-            dragging={dragId === w.id}
-            onDragStart={() => setDragId(w.id)}
-            onDropAt={(to) => {
-              if (dragId) api.moveWorkspace(dragId, to);
-              setDragId(null);
-            }}
+            reorderClass={reorder.itemClass(i, model.workspaces.length)}
+            onReorderStart={reorder.onPointerDown}
           />
         ))}
       </div>
@@ -95,16 +95,14 @@ function WorkspaceItem({
   ws,
   index,
   model,
-  dragging,
-  onDragStart,
-  onDropAt,
+  reorderClass,
+  onReorderStart,
 }: {
   ws: Workspace;
   index: number;
   model: Model;
-  dragging: boolean;
-  onDragStart: () => void;
-  onDropAt: (to: number) => void;
+  reorderClass: string;
+  onReorderStart: (index: number, e: ReactPointerEvent<HTMLElement>) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [ctx, setCtx] = useState(false);
@@ -121,7 +119,7 @@ function WorkspaceItem({
 
   return (
     <div
-      className={`ws-item ${active ? "active" : ""} ${dragging ? "dragging" : ""} ${anyUnreadPane ? "attention" : ""}`}
+      className={`ws-item ${active ? "active" : ""} ${reorderClass} ${anyUnreadPane ? "attention" : ""}`}
       style={{ borderLeftColor: ws.color ?? "transparent" }}
       role="button"
       tabIndex={0}
@@ -133,10 +131,10 @@ function WorkspaceItem({
           api.activateWorkspace(ws.id);
         }
       }}
-      draggable={!editing}
-      onDragStart={onDragStart}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={() => onDropAt(index)}
+      data-reorder-index={index}
+      onPointerDown={(e) => {
+        if (!editing) onReorderStart(index, e);
+      }}
       onClick={() => api.activateWorkspace(ws.id)}
       onDoubleClick={() => setEditing(true)}
       onContextMenu={(e) => {

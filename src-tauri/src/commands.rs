@@ -194,6 +194,13 @@ pub fn move_workspace(app: AppHandle, st: State<'_, AppState>, workspace: Worksp
     emit_state(&app);
 }
 
+/// Reorder a tab within its workspace.
+#[tauri::command(async)]
+pub fn move_surface(app: AppHandle, st: State<'_, AppState>, workspace: WorkspaceId, surface: SurfaceId, to: usize) {
+    st.model.lock().move_surface(workspace, surface, to);
+    emit_state(&app);
+}
+
 #[tauri::command(async)]
 pub fn update_workspace(app: AppHandle, st: State<'_, AppState>, workspace: WorkspaceId, name: Option<String>, description: Option<String>, color: Option<String>) {
     {
@@ -314,6 +321,20 @@ pub fn browser_history(app: AppHandle, st: State<'_, AppState>, pane: PaneId, ac
         _ => return Err("unknown action".into()),
     };
     st.browsers.eval(&app, pane, expr).map(|_| ())
+}
+
+/// Window fullscreen for browser panes shown full-screen.
+#[tauri::command(async)]
+pub fn set_window_fullscreen(app: AppHandle, on: bool) -> R<()> {
+    use tauri::Manager;
+    let w = app.get_window("main").ok_or("main window missing")?;
+    w.set_fullscreen(on).map_err(e)
+}
+
+/// Ask the page to leave document fullscreen (e.g. a video), if it is in it.
+#[tauri::command(async)]
+pub fn browser_exit_fullscreen(app: AppHandle, st: State<'_, AppState>, pane: PaneId) {
+    let _ = st.browsers.eval(&app, pane, "document.fullscreenElement && document.exitFullscreen(), true");
 }
 
 #[tauri::command(async)]
@@ -464,6 +485,13 @@ pub fn new_ssh_workspace(app: AppHandle, host: String, command: Option<String>) 
 #[tauri::command(async)]
 pub fn pane_drop_files(app: AppHandle, pane: PaneId, paths: Vec<String>) -> R<()> {
     crate::remote::drop_files(&app, pane, paths).map_err(e)
+}
+
+/// Ctrl+V with no text on the clipboard: copied files or an image (screenshot). Returns the
+/// text for the UI to paste (bracketed, so agents see a paste); `None` if there was nothing.
+#[tauri::command(async)]
+pub fn pane_paste_clipboard(app: AppHandle, pane: PaneId) -> R<Option<String>> {
+    crate::clipboard::paste_non_text(&app, pane).map_err(e)
 }
 
 /// Session host status for Settings: running, its shells, and how many belong to this window.

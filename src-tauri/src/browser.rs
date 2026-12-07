@@ -15,7 +15,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
     COREWEBVIEW2_PHYSICAL_KEY_STATUS,
 };
-use webview2_com::{AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler, CoTaskMemPWSTR, DevToolsProtocolEventReceivedEventHandler, FocusChangedEventHandler};
+use webview2_com::{AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler, ContainsFullScreenElementChangedEventHandler, CoTaskMemPWSTR, DevToolsProtocolEventReceivedEventHandler, FocusChangedEventHandler};
 use windows::core::{HSTRING, PWSTR};
 
 const LOG_CAP: usize = 500;
@@ -145,10 +145,23 @@ fn hook_shortcuts(wv: &Webview, app: AppHandle, pane: PaneId) {
             let _ = a2.run_on_main_thread(move || focus_in_model(&app, pane));
             Ok(())
         }));
-        let (mut t1, mut t2) = (0i64, 0i64);
+        // A page entering/leaving fullscreen (video players, requestFullscreen): the UI grows
+        // the pane over the whole window and makes the window fullscreen.
+        let a3 = app.clone();
+        let fullscreen = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+            let Some(core) = sender else { return Ok(()) };
+            let mut on = windows::core::BOOL::default();
+            unsafe { core.ContainsFullScreenElement(&mut on)? };
+            let _ = a3.emit_to("main", "browser-fullscreen", json!({ "pane": pane, "on": on.as_bool() }));
+            Ok(())
+        }));
+        let (mut t1, mut t2, mut t3) = (0i64, 0i64, 0i64);
         unsafe {
             let _ = ctl.add_AcceleratorKeyPressed(&keys, &mut t1);
             let _ = ctl.add_GotFocus(&focus, &mut t2);
+            if let Ok(core) = ctl.CoreWebView2() {
+                let _ = core.add_ContainsFullScreenElementChanged(&fullscreen, &mut t3);
+            }
         }
     });
 }

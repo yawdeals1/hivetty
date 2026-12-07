@@ -1,6 +1,7 @@
 import { api } from "./api";
 import { activeSurface, activeWorkspace, focusedPane, useStore } from "../state/store";
 import { clearScrollback, setFontSize } from "./terminals";
+import { toggleBrowserFullscreen } from "./fullscreen";
 import type { CustomCommand, Dir } from "../types";
 
 export interface Action {
@@ -12,6 +13,23 @@ export interface Action {
 }
 
 const st = () => useStore.getState();
+
+function moveSurface(delta: number) {
+  const w = activeWorkspace(st().model);
+  if (!w) return;
+  const i = w.surfaces.findIndex((s) => s.id === w.active_surface);
+  const to = i + delta;
+  if (i < 0 || to < 0 || to >= w.surfaces.length) return;
+  return api.moveSurface(w.id, w.active_surface, to);
+}
+
+function moveWorkspace(delta: number) {
+  const m = st().model;
+  const i = m.workspaces.findIndex((w) => w.id === m.active_workspace);
+  const to = i + delta;
+  if (i < 0 || to < 0 || to >= m.workspaces.length) return;
+  return api.moveWorkspace(m.workspaces[i].id, to);
+}
 
 let fontSave: ReturnType<typeof setTimeout> | undefined;
 function font(delta: number | null) {
@@ -80,6 +98,7 @@ export function buildActions(): Action[] {
     { id: "pane.splitRight", title: "Split Right", run: () => api.split("right") },
     { id: "pane.splitDown", title: "Split Down", run: () => api.split("down") },
     { id: "pane.zoom", title: "Toggle Pane Zoom", run: () => api.toggleZoom() },
+    { id: "browser.fullscreen", title: "Toggle Browser Fullscreen", run: () => toggleBrowserFullscreen() },
     { id: "pane.flash", title: "Flash Focused Pane", run: flash },
     { id: "pane.equalize", title: "Equalize Splits", run: () => api.equalize() },
     ...dirs.map(([d, n]) => ({ id: `pane.focus${n}`, title: `Focus Pane ${n}`, run: () => api.focusDir(d) })),
@@ -95,6 +114,10 @@ export function buildActions(): Action[] {
         if (w && s) return api.closeSurface(w.id, s.id);
       },
     },
+    { id: "surface.moveLeft", title: "Move Tab Left", run: () => moveSurface(-1) },
+    { id: "surface.moveRight", title: "Move Tab Right", run: () => moveSurface(1) },
+    { id: "workspace.moveUp", title: "Move Workspace Up", run: () => moveWorkspace(-1) },
+    { id: "workspace.moveDown", title: "Move Workspace Down", run: () => moveWorkspace(1) },
     { id: "workspace.next", title: "Next Workspace", run: () => api.cycleWorkspace(1) },
     { id: "workspace.prev", title: "Previous Workspace", run: () => api.cycleWorkspace(-1) },
     { id: "workspace.rename", title: "Rename Workspace", run: () => st().set({ overlay: "rename" }) },

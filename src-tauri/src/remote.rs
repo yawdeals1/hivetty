@@ -196,15 +196,24 @@ fn status(app: &AppHandle, pane: PaneId, text: &str, kind: &str) {
 /// Files dropped onto a terminal: paste their paths in the shell's syntax. Over ssh they are
 /// uploaded to the pane's remote directory first and the remote paths are pasted.
 pub fn drop_files(app: &AppHandle, pane: PaneId, files: Vec<String>) -> Result<()> {
+    if let Some(text) = paths_for_pane(app, pane, files)? {
+        app.state::<AppState>().ptys.write(pane, text.as_bytes());
+    }
+    Ok(())
+}
+
+/// The text that pastes `files` into `pane`, quoted for its shell (WSL paths translated).
+/// ssh panes upload the files instead and paste the remote paths themselves: `None`.
+pub fn paths_for_pane(app: &AppHandle, pane: PaneId, files: Vec<String>) -> Result<Option<String>> {
     let st = app.state::<AppState>();
     let files: Vec<String> = files.into_iter().filter(|f| !f.is_empty()).collect();
     if files.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let (profile, cwd, remote) = {
         let m = st.model.lock();
         let p = m.panes.get(&pane).ok_or_else(|| anyhow!("no pane"))?;
-        let PaneKind::Terminal { profile, .. } = &p.kind else { return Ok(()) };
+        let PaneKind::Terminal { profile, .. } = &p.kind else { return Ok(None) };
         (profile.clone(), p.cwd.clone(), m.workspace_of(pane).and_then(|w| w.remote.clone()))
     };
     let text = match shell_host(&profile) {
@@ -212,7 +221,7 @@ pub fn drop_files(app: &AppHandle, pane: PaneId, files: Vec<String>) -> Result<(
             let r = remote.ok_or_else(|| anyhow!("this workspace has no ssh connection"))?;
             let dir = cwd.filter(|c| paths::is_posix_abs(c)).unwrap_or_default();
             upload(app, pane, r, files, dir);
-            return Ok(());
+            return Ok(None);
         }
         ShellHost::Wsl(distro) => files.iter().map(|f| paths::posix_quote(&paths::windows_to_wsl(&distro, f).unwrap_or_else(|| f.replace('\\', "/")))).collect::<Vec<_>>(),
         ShellHost::Local => {
@@ -227,8 +236,7 @@ pub fn drop_files(app: &AppHandle, pane: PaneId, files: Vec<String>) -> Result<(
                 .collect()
         }
     };
-    st.ptys.write(pane, format!("{} ", text.join(" ")).as_bytes());
-    Ok(())
+    Ok(Some(format!("{} ", text.join(" "))))
 }
 
 /// Upload with scp in the background, then paste the remote paths into the pane.

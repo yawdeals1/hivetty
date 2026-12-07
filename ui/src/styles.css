@@ -58,7 +58,20 @@ code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
 .ws-item { position: relative; padding: 7px 8px 7px 8px; border-radius: var(--radius); border-left: 3px solid transparent; cursor: pointer; margin-bottom: 2px; }
 .ws-item:hover { background: var(--bg-hover); }
 .ws-item.active { background: var(--bg-active); }
-.ws-item.dragging { opacity: 0.4; }
+.ws-item.reorder-dragging, .tab.reorder-dragging { opacity: 0.45; }
+/* drop marker while reordering workspaces (vertical) and tabs (horizontal) */
+.ws-item.drop-before::before, .ws-item.drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); border-radius: 1px; pointer-events: none; }
+.ws-item.drop-before::before { top: -2px; }
+.ws-item.drop-after::after { bottom: -2px; }
+.tab { position: relative; }
+.tab.drop-before::before, .tab.drop-after::after { content: ""; position: absolute; top: 4px; bottom: 4px; width: 2px; background: var(--accent); border-radius: 1px; pointer-events: none; z-index: 1; }
+.tab.drop-before::before { left: -1px; }
+.tab.drop-after::after { right: -1px; }
+/* A browser pane shown full-screen covers the whole window; with page fullscreen (video) the
+   address bar goes too. The native webview follows the slot's rect. */
+.browser-pane.fullscreen { position: fixed; inset: 0; z-index: 40; background: var(--bg); border: 0; }
+.browser-pane.page-fullscreen .browser-bar { display: none; }
+body.reordering, body.reordering * { cursor: grabbing !important; user-select: none; }
 .ws-item.attention { background: color-mix(in srgb, var(--attention) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attention) 45%, transparent); }
 .ws-item.attention .ws-name { color: var(--text); }
 .ws-row { display: flex; align-items: center; gap: 6px; }

@@ -14,6 +14,7 @@ import { SurfaceView } from "./components/PaneTree";
 import { NotificationPanel } from "./components/NotificationPanel";
 import { CommandPalette, FindBar, RenameDialog } from "./components/Overlays";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { exitFullscreen, pageFullscreen } from "./lib/fullscreen";
 import { applyUiTheme, pickUiTheme } from "./lib/uithemes";
 import type { ConfigState, Id, Info, Model, PaneStatus, UpdateStatus } from "./types";
 // Rarely opened: loaded on first use to keep startup lean.
@@ -94,6 +95,8 @@ export default function App() {
         const a = currentBindings()[e.payload];
         if (a) runAction(a);
       }),
+      // A page in a browser pane entered/left fullscreen (e.g. a video's fullscreen button).
+      listen<{ pane: Id; on: boolean }>("browser-fullscreen", (e) => pageFullscreen(e.payload.pane, e.payload.on)),
       listen<UpdateStatus>("update-status", (e) => useStore.getState().set({ update: e.payload })),
       listen<{ pane: Id } & PaneStatus>("pane-status", (e) => showPaneStatus(e.payload.pane, { text: e.payload.text, kind: e.payload.kind })),
       // Files dropped on a terminal: paste their paths (ssh panes upload them first).
@@ -128,6 +131,12 @@ export default function App() {
     };
     watchDpr();
     const onKey = (ev: KeyboardEvent) => {
+      // Esc leaves a full-screen browser pane (when the app UI, not the page, has focus).
+      if (ev.key === "Escape" && useStore.getState().fullscreen && !(ev.target as HTMLElement)?.closest?.("input, textarea")) {
+        ev.preventDefault();
+        exitFullscreen();
+        return;
+      }
       const a = actionFor(ev);
       if (!a) return;
       ev.preventDefault();
@@ -142,6 +151,13 @@ export default function App() {
       un.forEach((p) => p.then((f) => f()));
     };
   }, []);
+
+  // Leaving the full-screen pane's tab (or closing it) ends fullscreen.
+  const fullscreen = useStore((s) => s.fullscreen);
+  useEffect(() => {
+    const shown = surface ? (surface.zoomed ? [surface.zoomed] : panesOf(surface.root)) : [];
+    if (fullscreen && !shown.includes(fullscreen.pane)) exitFullscreen();
+  }, [fullscreen, surface]);
 
   // Project commands depend on where the focused pane is.
   useEffect(() => {
@@ -165,7 +181,7 @@ export default function App() {
   }, [model, ws]);
 
   return (
-    <div className={`app ${sidebarOpen ? "" : "no-sidebar"} ${notificationsOpen ? "with-notifs" : ""}`}>
+    <div className={`app ${sidebarOpen ? "" : "no-sidebar"} ${notificationsOpen ? "with-notifs" : ""} ${fullscreen ? "pane-fullscreen" : ""}`}>
       {sidebarOpen && <Sidebar />}
       <main className="main">
         {configError && configError !== dismissed && (

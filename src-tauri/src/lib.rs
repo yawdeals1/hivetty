@@ -2,6 +2,7 @@ mod app;
 mod browser;
 mod bundled;
 mod chromium;
+mod clipboard;
 mod commands;
 mod config;
 mod find;
@@ -35,7 +36,7 @@ pub fn run() {
         // longer connected are ignored. The window starts hidden and is shown by the UI.
         .plugin(
             tauri_plugin_window_state::Builder::new()
-                .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE)
+                .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE - tauri_plugin_window_state::StateFlags::FULLSCREEN)
                 .build(),
         )
         .manage(updater::UpdaterState::default())
@@ -166,6 +167,10 @@ pub fn run() {
             commands::browser_suggest,
             commands::new_ssh_workspace,
             commands::pane_drop_files,
+            commands::pane_paste_clipboard,
+            commands::move_surface,
+            commands::set_window_fullscreen,
+            commands::browser_exit_fullscreen,
             commands::host_status,
             commands::host_stop,
             commands::update_status,

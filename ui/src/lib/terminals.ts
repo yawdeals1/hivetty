@@ -209,7 +209,15 @@ async function pasteInto(pane: Id) {
   const e = entries.get(pane);
   if (!e) return;
   let text = await navigator.clipboard.readText().catch(() => "");
-  if (!text) return;
+  if (!text) {
+    // No text: copied files or an image (screenshot) paste as paths, saved to disk first.
+    const paths = await api.panePasteClipboard(pane).catch((err) => {
+      console.warn("clipboard paste failed", err);
+      return null;
+    });
+    if (paths) e.term.paste(paths);
+    return;
+  }
   text = text.replace(/\r?\n/g, "\r");
   if (settings.confirmPaste && text.includes("\r") && !e.term.modes.bracketedPasteMode) {
     const lines = text.split("\r").filter(Boolean).length;

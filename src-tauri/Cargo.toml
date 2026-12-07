@@ -38,6 +38,8 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
 winreg = "0.56"
+arboard = "3"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [features]
 # Serve the bundled frontend (ui/dist) instead of the Vite dev server.

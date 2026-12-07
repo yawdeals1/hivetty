@@ -21,6 +21,8 @@ interface UiState {
   update: UpdateStatus | null;
   /** download progress 0..1 while an update downloads */
   updateProgress: number | null;
+  /** A browser pane shown full-screen: by the user (button/F11) and/or by the page (video). */
+  fullscreen: { pane: Id; user: boolean; page: boolean } | null;
   setModel: (m: Model) => void;
   setInfo: (i: Info) => void;
   setConfig: (c: ConfigState) => void;
@@ -41,6 +43,7 @@ export const useStore = create<UiState>((set) => ({
   paneStatus: {},
   update: null,
   updateProgress: null,
+  fullscreen: null,
   setModel: (model) => set({ model }),
   setInfo: (info) => set({ info }),
   setConfig: (config) => set({ config, fontSize: config.config.font.size }),

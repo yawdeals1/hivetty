@@ -435,6 +435,17 @@ impl Model {
         }
     }
 
+    /// Move a tab to index `to` within its workspace (clamped).
+    pub fn move_surface(&mut self, ws: WorkspaceId, surface: SurfaceId, to: usize) {
+        let Some(wi) = self.ws_index(ws) else { return };
+        let w = &mut self.workspaces[wi];
+        if let Some(i) = w.surfaces.iter().position(|s| s.id == surface) {
+            let s = w.surfaces.remove(i);
+            let to = to.min(w.surfaces.len());
+            w.surfaces.insert(to, s);
+        }
+    }
+
     /// Record a notification. Marks pane unread unless it's the focused pane of the active surface
     /// and `app_focused` is true.
     pub fn notify(&mut self, pane: PaneId, title: Option<String>, body: String, ts: u64, app_focused: bool) -> Option<Notification> {
@@ -523,6 +534,24 @@ mod tests {
         let c = m.close_pane(p1);
         assert_eq!(c.workspace, Some(w1));
         assert!(m.workspaces.is_empty() && m.active_workspace.is_none() && m.panes.is_empty());
+    }
+
+    #[test]
+    fn reorder_tabs_and_workspaces() {
+        let mut m = Model::new();
+        let (w1, _) = m.new_workspace(None, term());
+        let (w2, _) = m.new_workspace(None, term());
+        m.move_workspace(w2, 0);
+        assert_eq!(m.workspaces.iter().map(|w| w.id).collect::<Vec<_>>(), vec![w2, w1]);
+        let s0 = m.workspaces[1].surfaces[0].id;
+        let (s1, _) = m.new_surface(w1, term()).unwrap();
+        let (s2, _) = m.new_surface(w1, term()).unwrap();
+        let ids = |m: &Model| m.workspaces[1].surfaces.iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(&m), vec![s0, s1, s2]);
+        m.move_surface(w1, s2, 0);
+        assert_eq!(ids(&m), vec![s2, s0, s1]);
+        m.move_surface(w1, s2, 99);
+        assert_eq!(ids(&m), vec![s0, s1, s2]);
     }
 
     #[test]
