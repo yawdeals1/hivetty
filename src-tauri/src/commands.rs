@@ -253,6 +253,12 @@ pub fn jump_latest_unread(app: AppHandle, st: State<'_, AppState>) -> Option<Pan
     Some(pane)
 }
 
+/// Settings preview of the attention chime.
+#[tauri::command(async)]
+pub fn play_attention_sound() {
+    crate::notify_os::attention_sound();
+}
+
 #[tauri::command(async)]
 pub fn set_app_focused(app: AppHandle, st: State<'_, AppState>, focused: bool) {
     st.focused.store(focused, Ordering::Relaxed);

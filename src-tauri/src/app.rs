@@ -192,6 +192,9 @@ pub fn deliver_notification(app: &AppHandle, pane: PaneId, title: Option<String>
     let _ = app.emit("notification", &n);
     if !n.read {
         crate::notify_os::toast(app, &n, &ws_name, focused);
+        if st.config.lock().config.terminal.attention_sound {
+            crate::notify_os::attention_sound();
+        }
     }
     emit_state(app);
     Some(n)

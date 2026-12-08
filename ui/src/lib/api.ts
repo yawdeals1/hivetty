@@ -29,6 +29,7 @@ export const api = {
   clearNotifications: () => invoke("clear_notifications"),
   jumpLatestUnread: () => invoke<Id | null>("jump_latest_unread"),
   setAppFocused: (focused: boolean) => invoke("set_app_focused", { focused }),
+  playAttentionSound: () => invoke("play_attention_sound"),
   ptyAttach: (pane: Id, onData: (d: Uint8Array) => void) => {
     const ch = new Channel<ArrayBuffer>();
     ch.onmessage = (buf) => onData(new Uint8Array(buf));

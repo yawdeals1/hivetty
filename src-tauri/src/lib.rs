@@ -136,6 +136,7 @@ pub fn run() {
             commands::clear_notifications,
             commands::jump_latest_unread,
             commands::set_app_focused,
+            commands::play_attention_sound,
             commands::pty_attach,
             commands::pty_write,
             commands::pty_resize,

@@ -51,6 +51,7 @@
         "copy_on_select": false,
         "confirm_multiline_paste": true,
         "bell": "attention",
+        "attention_sound": true,
         "tmux_shim": true,
         "agent_hooks": true,
         "wsl_shell_integration": true,
@@ -294,6 +295,11 @@
         "bell": {
           "$ref": "#/$defs/BellMode",
           "default": "attention"
+        },
+        "attention_sound": {
+          "description": "Play Hivetty's attention chime when a pane you aren't looking at needs you\n(an agent finished or is waiting for input, or a program sent a notification).",
+          "type": "boolean",
+          "default": true
         },
         "tmux_shim": {
           "description": "Put a tmux-compatible `tmux` command on PATH (and set $TMUX) in local terminals, so tools\nthat drive tmux (e.g. Claude Code agent teams) open native Hivetty splits instead.",

@@ -402,6 +402,10 @@ function TerminalSection({ c, save }: { c: Config; save: Save }) {
           <option value="none">Ignore</option>
         </select>
       </Row>
+      <Row label="Attention sound" hint="Play Hivetty's chime when a pane you're not looking at needs you, e.g. an agent finished or is waiting for input.">
+        <Toggle checked={t.attention_sound} onChange={(v) => save(["terminal", "attention_sound"], v)} />
+        <button onClick={() => void api.playAttentionSound()}>Preview</button>
+      </Row>
       <h2>Opening files</h2>
       <Row label="Editor command" hint="Used by Find in Files. {file}, {line} and {col} are filled in. Leave empty for VS Code (if installed) or the default app.">
         <Field wide placeholder="nvim +{line} {file}" value={c.editor?.command ?? ""} onCommit={(v) => save(["editor"], v.trim() ? { command: v.trim(), terminal: c.editor?.terminal ?? true } : undefined)} />

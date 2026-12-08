@@ -172,6 +172,9 @@ pub struct TerminalConfig {
     /// Ask before pasting more than one line into a shell that doesn't use bracketed paste.
     pub confirm_multiline_paste: bool,
     pub bell: BellMode,
+    /// Play Hivetty's attention chime when a pane you aren't looking at needs you
+    /// (an agent finished or is waiting for input, or a program sent a notification).
+    pub attention_sound: bool,
     /// Put a tmux-compatible `tmux` command on PATH (and set $TMUX) in local terminals, so tools
     /// that drive tmux (e.g. Claude Code agent teams) open native Hivetty splits instead.
     pub tmux_shim: bool,
@@ -188,7 +191,7 @@ pub struct TerminalConfig {
 
 impl Default for TerminalConfig {
     fn default() -> Self {
-        TerminalConfig { scrollback: 20000, copy_on_select: false, confirm_multiline_paste: true, bell: BellMode::Attention, tmux_shim: true, agent_hooks: true, wsl_shell_integration: true, screen_reader: false }
+        TerminalConfig { scrollback: 20000, copy_on_select: false, confirm_multiline_paste: true, bell: BellMode::Attention, attention_sound: true, tmux_shim: true, agent_hooks: true, wsl_shell_integration: true, screen_reader: false }
     }
 }
 
