@@ -9,7 +9,8 @@ export type LayoutNode =
 
 export type PaneKind =
   | { type: "terminal"; profile: string; cwd?: string; command?: string }
-  | { type: "browser"; url: string };
+  | { type: "browser"; url: string }
+  | { type: "media"; path: string };
 
 export interface Pane {
   id: Id;
@@ -63,6 +64,55 @@ export interface Workspace {
   active_surface: Id;
   /** set for workspaces opened with `hivetty ssh` */
   remote?: Remote;
+  /** folder opened with "Open folder…" (file explorer root) */
+  folder?: string;
+  /** account id per tool ("claude" | "codex") for new terminals; "default" = the tool's own login */
+  accounts?: Record<string, string>;
+}
+
+export type AccountTool = "claude" | "codex";
+
+export interface Account {
+  id: string;
+  name: string;
+  dir?: string;
+}
+
+export interface AccountStatus {
+  tool: AccountTool;
+  id: string;
+  name: string;
+  dir: string;
+  signed_in: boolean;
+  who: string | null;
+  is_default: boolean;
+  managed: boolean;
+}
+
+export interface FsEntry {
+  name: string;
+  path: string;
+  dir: boolean;
+  size: number;
+  mtime: number;
+  hidden: boolean;
+}
+
+/** An image in a Claude Code session's transcript (src-tauri/src/agent_images.rs). */
+export interface AgentImage {
+  index: number;
+  source: "pasted" | "tool";
+  label: string;
+  media_type: string;
+  timestamp: string | null;
+  size: number;
+}
+
+export interface FsStat {
+  exists: boolean;
+  dir: boolean;
+  size: number;
+  mtime: number;
 }
 
 export interface Remote {
@@ -171,6 +221,7 @@ export interface Config {
   editor?: { command: string; terminal: boolean };
   commands: CustomCommand[];
   updates: { channel: "stable" | "nightly"; check: boolean; endpoint?: string };
+  accounts: { claude: Account[]; codex: Account[]; default_claude?: string; default_codex?: string };
 }
 
 export interface UpdateStatus {

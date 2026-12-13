@@ -1,3 +1,5 @@
+mod accounts;
+mod agent_images;
 mod app;
 mod browser;
 mod bundled;
@@ -5,8 +7,10 @@ mod chromium;
 mod clipboard;
 mod commands;
 mod config;
+mod files;
 mod find;
 mod host;
+mod jobs;
 mod metadata;
 mod notify_os;
 mod agent_hooks;
@@ -31,6 +35,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Window size/position/maximized across launches; positions on monitors that are no
         // longer connected are ignored. The window starts hidden and is shown by the UI.
@@ -52,6 +57,7 @@ pub fn run() {
             config::watch(handle.clone());
             updater::start(handle.clone());
             agent_hooks::ensure(&handle);
+            accounts::ensure_hooks(&handle);
             // Restoring spawns shells (and maybe browser webviews), which takes a while. Do it off
             // the main thread: the UI's page is served from the main thread, so blocking it here
             // delays the first frame. get_state waits for this to finish.
@@ -179,6 +185,24 @@ pub fn run() {
             commands::debug_log,
             commands::update_check,
             commands::update_install,
+            commands::fs_list,
+            commands::fs_stat,
+            commands::media_open,
+            commands::media_show,
+            commands::agent_images,
+            commands::agent_image,
+            commands::pick_folder,
+            commands::open_folder_workspace,
+            commands::workspace_set_folder,
+            commands::terminal_here,
+            commands::reveal_path,
+            commands::open_path,
+            commands::accounts_status,
+            commands::account_add,
+            commands::account_remove,
+            commands::account_set_default,
+            commands::account_sign_in,
+            commands::workspace_set_account,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hivetty");

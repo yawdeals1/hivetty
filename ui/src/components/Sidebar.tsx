@@ -1,7 +1,9 @@
 import { useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api } from "../lib/api";
 import { paneLabel, panesOf, shortPath, useStore, workspaceUnread } from "../state/store";
-import type { Model, Workspace } from "../types";
+import type { AccountTool, Config, Model, Workspace } from "../types";
+import { openFolder } from "../lib/files";
+import { FilesIcon, FolderIcon } from "./icons";
 import { openPort, openUrl } from "../lib/open";
 import { AttentionMenu } from "./AttentionMenu";
 import { chordsFor, prettyChord } from "../lib/keymap";
@@ -22,6 +24,9 @@ export function Sidebar() {
     <aside className="sidebar" aria-label="Workspaces">
       <div className="sidebar-header">
         <span className="brand">Hivetty</span>
+        <button className="icon-btn" title="Open folder… (Ctrl+Shift+O)" aria-label="Open folder" onClick={() => openFolder()}>
+          <FolderIcon />
+        </button>
         <div className="new-ws">
           <button title="New workspace (Ctrl+Shift+N)" aria-label="New workspace" onClick={() => api.newWorkspace()}>
             +
@@ -61,9 +66,93 @@ export function Sidebar() {
       </div>
       <div className="sidebar-footer">
         <AttentionMenu />
-        <SettingsButton />
+        <div className="footer-right">
+          <FilesButton />
+          <SettingsButton />
+        </div>
       </div>
     </aside>
+  );
+}
+
+function FilesButton() {
+  const open = useStore((s) => s.filesOpen);
+  const chord = chordsFor("files.toggle")[0];
+  return (
+    <button
+      className={`side-btn ${open ? "open" : ""}`}
+      title={`File explorer${chord ? ` (${prettyChord(chord)})` : ""}`}
+      aria-label="File explorer"
+      aria-pressed={open}
+      onClick={() => useStore.getState().set({ filesOpen: !open })}
+    >
+      <FilesIcon size={15} />
+      <span>Files</span>
+    </button>
+  );
+}
+
+const TOOLS: [AccountTool, string][] = [
+  ["claude", "Claude Code"],
+  ["codex", "Codex"],
+];
+
+/** Display name of the account `ws` uses for `tool`, or null when it's the tool's own login. */
+function effectiveAccount(cfg: Config | undefined, ws: Workspace, tool: AccountTool): string | null {
+  if (!cfg) return null;
+  const a = cfg.accounts;
+  const id = ws.accounts?.[tool] ?? (tool === "claude" ? a.default_claude : a.default_codex);
+  if (!id || id === "default") return null;
+  return a[tool].find((x) => x.id === id)?.name ?? null;
+}
+
+function AccountMenu({ ws, cfg, onDone }: { ws: Workspace; cfg: Config | undefined; onDone: () => void }) {
+  if (!cfg) return null;
+  const any = cfg.accounts.claude.length + cfg.accounts.codex.length > 0;
+  if (!any) {
+    return (
+      <div
+        className="menu-item"
+        onClick={() => {
+          onDone();
+          useStore.getState().set({ overlay: "settings", settingsSection: "accounts" });
+        }}
+      >
+        Add Claude / Codex accounts…
+      </div>
+    );
+  }
+  return (
+    <>
+      {TOOLS.filter(([t]) => cfg.accounts[t].length > 0).map(([tool, label]) => {
+        const pick = ws.accounts?.[tool] ?? null;
+        const defId = (tool === "claude" ? cfg.accounts.default_claude : cfg.accounts.default_codex) ?? "default";
+        const defName = defId === "default" ? `${label} login` : cfg.accounts[tool].find((a) => a.id === defId)?.name ?? `${label} login`;
+        const opt = (id: string | null, name: string) => (
+          <div
+            key={id ?? "inherit"}
+            className={`menu-item check ${pick === id ? "on" : ""}`}
+            role="menuitemradio"
+            aria-checked={pick === id}
+            onClick={() => {
+              onDone();
+              api.workspaceSetAccount(ws.id, tool, id);
+            }}
+          >
+            {name}
+          </div>
+        );
+        return (
+          <div key={tool} className="menu-group">
+            <div className="menu-label">{label} account</div>
+            {opt(null, `Settings default (${defName})`)}
+            {opt("default", `${label} login`)}
+            {cfg.accounts[tool].map((a) => opt(a.id, a.name))}
+          </div>
+        );
+      })}
+      <div className="menu-hint">Applies to new terminals in this workspace.</div>
+    </>
   );
 }
 
@@ -116,6 +205,8 @@ function WorkspaceItem({
   const allPanes = ws.surfaces.flatMap((s) => panesOf(s.root)).map((p) => model.panes[p]).filter(Boolean);
   const git = focused?.git ?? allPanes.find((p) => p.git)?.git;
   const ports = [...new Set(allPanes.flatMap((p) => p.ports ?? []))].sort((a, b) => a - b);
+  const cfg = useStore((s) => s.config?.config);
+  const accountChips = TOOLS.map(([tool, label]) => [tool, label, effectiveAccount(cfg, ws, tool)] as const).filter(([, , name]) => name);
 
   return (
     <div
@@ -171,7 +262,7 @@ function WorkspaceItem({
         {focused?.cwd ? shortPath(focused.cwd) : paneLabel(focused)}
         {ws.surfaces.length > 1 && <span className="ws-tabs"> · {ws.surfaces.length} tabs</span>}
       </div>
-      {(git || ports.length > 0 || ws.remote) && (
+      {(git || ports.length > 0 || ws.remote || accountChips.length > 0) && (
         <div className="ws-chips">
           {ws.remote && (
             <span className="chip remote" title={`SSH: ${ws.remote.host}${ws.remote.port ? `:${ws.remote.port}` : ""}\nBrowser panes here go through an ssh tunnel`}>
@@ -197,6 +288,12 @@ function WorkspaceItem({
               <span className={`checks ${git.pr.checks}`} />#{git.pr.number}
             </span>
           )}
+          {accountChips.map(([tool, label, name]) => (
+            <span key={tool} className={`chip account ${tool}`} title={`New terminals here use the ${label} account "${name}"
+Right-click the workspace to change it`}>
+              {tool === "claude" ? "✳" : "◎"} {name}
+            </span>
+          ))}
           {ports.map((port) => (
             <span
               key={port}
@@ -226,6 +323,22 @@ function WorkspaceItem({
           >
             Edit description
           </div>
+          <div
+            className="menu-item"
+            onClick={async () => {
+              setCtx(false);
+              const dir = await api.pickFolder(`Folder for ${ws.name}`, ws.folder ?? undefined);
+              if (dir) {
+                await api.workspaceSetFolder(ws.id, dir);
+                useStore.getState().set({ filesOpen: true });
+              }
+            }}
+          >
+            {ws.folder ? "Change folder…" : "Set folder…"}
+          </div>
+          <div className="menu-sep" />
+          <AccountMenu ws={ws} cfg={cfg} onDone={() => setCtx(false)} />
+          <div className="menu-sep" />
           <div className="menu-colors">
             {COLORS.map((c) => (
               <span key={c || "none"} className="swatch" style={{ background: c || "transparent" }} onClick={() => api.updateWorkspace(ws.id, { color: c })} />

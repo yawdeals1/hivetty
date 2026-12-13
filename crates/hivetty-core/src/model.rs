@@ -24,6 +24,10 @@ pub enum PaneKind {
     Browser {
         url: String,
     },
+    /// An image, video or audio file shown in the app.
+    Media {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +107,13 @@ pub struct Workspace {
     /// Set for workspaces opened with `hivetty ssh`: terminals, browser and uploads go to this host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<Remote>,
+    /// Folder the workspace was opened on ("Open folder…"); the file explorer's root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Coding-agent account per tool ("claude", "codex") for new terminals here, overriding the
+    /// default from settings. The value is an account id, or "default" for the tool's own login.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub accounts: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,15 +158,35 @@ impl Pane {
             PaneKind::Terminal { cwd, .. } => cwd.clone(),
             _ => None,
         };
+        let media = match &kind {
+            PaneKind::Media { path } => Some(path.clone()),
+            _ => None,
+        };
         let mut p = Pane { id: Uuid::new_v4(), kind, title: None, cwd: None, local_cwd: None, unread: false, running: false, last_exit: None, exited: false, agent: None, git: None, ports: Vec::new(), resumable: false };
         p.set_cwd(cwd);
+        if let Some(path) = media {
+            p.show_media(path);
+        }
         p
+    }
+
+    /// Point a media pane at another file; its folder becomes the pane's directory (so new
+    /// terminals opened next to it start there).
+    pub fn show_media(&mut self, path: String) {
+        // Agent transcript images (`agent-image://...`) have no folder; keep the current one.
+        if !path.starts_with("agent-image://") {
+            let dir = std::path::Path::new(&path).parent().map(|d| d.display().to_string()).filter(|d| !d.is_empty());
+            self.cwd = dir.clone();
+            self.local_cwd = dir;
+        }
+        self.title = None;
+        self.kind = PaneKind::Media { path };
     }
 
     pub fn profile(&self) -> Option<&str> {
         match &self.kind {
             PaneKind::Terminal { profile, .. } => Some(profile),
-            PaneKind::Browser { .. } => None,
+            PaneKind::Browser { .. } | PaneKind::Media { .. } => None,
         }
     }
 
@@ -193,7 +224,7 @@ impl Model {
     pub fn new_workspace(&mut self, name: Option<String>, kind: PaneKind) -> (WorkspaceId, PaneId) {
         let (surface, pane) = self.new_surface_struct(kind);
         let name = name.unwrap_or_else(|| format!("Workspace {}", self.workspaces.len() + 1));
-        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: surface.id, surfaces: vec![surface], remote: None };
+        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: surface.id, surfaces: vec![surface], remote: None, folder: None, accounts: Default::default() };
         let id = ws.id;
         self.workspaces.push(ws);
         self.active_workspace = Some(id);
@@ -225,7 +256,7 @@ impl Model {
             surfaces.push(Surface { id: Uuid::new_v4(), title: None, root: Node::leaf(id), focused: id, zoomed: None });
         }
         let first = surfaces.first()?.id;
-        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: first, surfaces, remote: None };
+        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: first, surfaces, remote: None, folder: None, accounts: Default::default() };
         let id = ws.id;
         self.workspaces.push(ws);
         self.active_workspace.get_or_insert(id);
@@ -565,6 +596,11 @@ mod tests {
         assert_eq!(p.local_cwd, None);
         let p = Pane::new(term());
         assert_eq!(p.local_cwd, None);
+        let mut p = Pane::new(PaneKind::Media { path: r"C:\shots\a.png".into() });
+        assert_eq!(p.local_cwd.as_deref(), Some(r"C:\shots"));
+        p.show_media(r"D:\b.gif".into());
+        assert_eq!(p.local_cwd.as_deref(), Some(r"D:\"));
+        assert!(matches!(&p.kind, PaneKind::Media { path } if path == r"D:\b.gif"));
     }
 
     #[test]

@@ -48,7 +48,7 @@ fn tick(app: &AppHandle, cache: &mut Cache) {
     if panes.is_empty() {
         return;
     }
-    let pids: HashMap<PaneId, u32> = st.ptys.pids().into_iter().collect();
+    let pids: HashMap<PaneId, Vec<u32>> = st.ptys.process_roots().into_iter().collect();
 
     // --- git (per unique cwd)
     let mut git_by_cwd: HashMap<String, Option<GitInfo>> = HashMap::new();
@@ -220,16 +220,18 @@ pub fn parse_pr(v: &serde_json::Value) -> Option<PrInfo> {
 
 // ---------- ports ----------
 
-fn ports_for(pane_pids: &HashMap<PaneId, u32>) -> HashMap<PaneId, Vec<u16>> {
+/// Ports listened on by each pane's processes: descendants of the shell plus every member of
+/// its job (which catches servers orphaned by a launcher that already exited) and theirs.
+fn ports_for(pane_pids: &HashMap<PaneId, Vec<u32>>) -> HashMap<PaneId, Vec<u16>> {
     let listeners = listening_ports();
     if listeners.is_empty() {
         return HashMap::new();
     }
     let children = process_children();
     let mut out = HashMap::new();
-    for (pane, root) in pane_pids {
+    for (pane, roots) in pane_pids {
         let mut seen = HashSet::new();
-        let mut stack = vec![*root];
+        let mut stack = roots.clone();
         let mut ports = Vec::new();
         while let Some(pid) = stack.pop() {
             if !seen.insert(pid) {

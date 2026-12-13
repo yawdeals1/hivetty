@@ -477,6 +477,19 @@ pub fn dispatch(app: &AppHandle, method: &str, params: Value) -> RpcResult {
             Ok(json!({ "pane": pane }))
         }
 
+        // `hivetty open <path>`: images/video/audio in a media pane, folders as a workspace,
+        // anything else in the editor. Relative paths resolve against the caller pane's cwd.
+        "open" => {
+            #[derive(Deserialize)]
+            struct P {
+                pane: Option<PaneId>,
+                path: String,
+            }
+            let a: P = p(params)?;
+            let near = a.pane.filter(|p| st.model.lock().panes.contains_key(p));
+            crate::files::open_any(app, &a.path, near).map_err(internal)
+        }
+
         "surface.rename" | "surface.select" | "surface.close" => {
             #[derive(Deserialize)]
             struct P {

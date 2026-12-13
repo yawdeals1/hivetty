@@ -8,6 +8,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { openUrl } from "./open";
+import { mediaFileLinks, pastedImageLinks } from "./medialinks";
 import { pickTheme, restoreTrailer, sanitizeScrollback, themeToXterm } from "./termutil";
 export { pickTheme, restoreTrailer, themeToXterm };
 import { api } from "./api";
@@ -146,6 +147,10 @@ export function getTerminal(pane: Id): TermEntry {
   term.loadAddon(unicode);
   term.unicode.activeVersion = "11";
   term.loadAddon(new WebLinksAddon((ev, uri) => ev.ctrlKey && openUrl(uri)));
+  // Ctrl+click an image/video/audio path (e.g. a screenshot an agent saved) to view it here.
+  term.registerLinkProvider(mediaFileLinks(term, pane));
+  // Ctrl+click [Image #N] to see an image pasted into Claude Code.
+  term.registerLinkProvider(pastedImageLinks(term, pane));
 
   const el = document.createElement("div");
   el.className = "xterm-host";

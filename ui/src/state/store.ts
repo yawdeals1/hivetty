@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { parseAgentImagePath } from "../lib/agentimages";
 import type { ConfigState, CustomCommand, Id, Info, Model, Pane, PaneStatus, Surface, UpdateStatus, Workspace } from "../types";
 
 export type Overlay = null | "palette" | "rename" | "find" | "settings" | "findFiles";
@@ -11,6 +12,10 @@ interface UiState {
   commands: CustomCommand[];
   sidebarOpen: boolean;
   notificationsOpen: boolean;
+  /** file explorer panel */
+  filesOpen: boolean;
+  /** Settings section to open next (e.g. "accounts" from the workspace menu) */
+  settingsSection: import("../components/Settings").Section | null;
   overlay: Overlay;
   fontSize: number;
   flashPane: Id | null;
@@ -36,6 +41,8 @@ export const useStore = create<UiState>((set) => ({
   commands: [],
   sidebarOpen: true,
   notificationsOpen: false,
+  filesOpen: readFlag("hivetty.filesOpen"),
+  settingsSection: null,
   overlay: null,
   fontSize: 14,
   flashPane: null,
@@ -49,6 +56,24 @@ export const useStore = create<UiState>((set) => ({
   setConfig: (config) => set({ config, fontSize: config.config.font.size }),
   set: (p) => set(p),
 }));
+
+function readFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+// Remember whether the file explorer was open.
+useStore.subscribe((s, prev) => {
+  if (s.filesOpen === prev.filesOpen) return;
+  try {
+    localStorage.setItem("hivetty.filesOpen", s.filesOpen ? "1" : "0");
+  } catch {
+    /* storage unavailable */
+  }
+});
 
 export function activeWorkspace(m: Model): Workspace | undefined {
   return m.workspaces.find((w) => w.id === m.active_workspace);
@@ -82,6 +107,7 @@ export function paneLabel(p?: Pane): string | undefined {
   if (!p) return undefined;
   if (p.title) return p.title;
   if (p.kind.type === "browser") return p.kind.url;
+  if (p.kind.type === "media") return parseAgentImagePath(p.kind.path) ? "Claude image" : basename(p.kind.path);
   if (p.cwd) return basename(p.cwd);
   return p.kind.profile;
 }

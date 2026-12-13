@@ -211,6 +211,13 @@ enum Cmd {
         #[arg(last = true)]
         rest: Vec<String>,
     },
+    /// Open a file in Hivetty: images, video and audio in a media pane beside this one,
+    /// a folder as a new workspace, anything else in your editor
+    Open {
+        path: String,
+        #[arg(long, env = ENV_PANE)]
+        pane: Option<String>,
+    },
     /// Upload files to an ssh pane's remote directory (like dropping them on it)
     Upload {
         files: Vec<String>,
@@ -458,6 +465,12 @@ fn run(cli: Cli) -> Result<()> {
                     let command = command.or_else(|| joined(&rest));
                     let v = c.call("workspace.ssh", json!({ "host": destination, "port": port, "identity": identity, "options": options, "name": name, "cwd": cwd, "command": command }))?;
                     print(j, &v, |v| println!("{}", v["pane"].as_str().unwrap_or_default()));
+                }
+                Cmd::Open { path, pane } => {
+                    // resolve here: the app doesn't know this process's working directory
+                    let full = std::fs::canonicalize(&path).map(|p| p.display().to_string().trim_start_matches(r"\\?\").to_string()).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+                    let v = c.call("open", json!({ "pane": pane, "path": full }))?;
+                    print(j, &v, |v| eprintln!("opened {} ({})", v["path"].as_str().unwrap_or_default(), v["opened"].as_str().unwrap_or_default()));
                 }
                 Cmd::Upload { files, pane, dir } => {
                     if files.is_empty() {

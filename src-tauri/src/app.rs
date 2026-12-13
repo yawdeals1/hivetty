@@ -220,6 +220,10 @@ pub fn start_pane(app: &AppHandle, pane: PaneId) -> anyhow::Result<()> {
     let (profile, cwd, command) = match kind {
         PaneKind::Terminal { profile, cwd, command } => (profile, cwd, command),
         PaneKind::Browser { url } => return crate::remote::start_browser(app, pane, &url, remote.as_ref()),
+        PaneKind::Media { path } => {
+            crate::files::allow_media(app, &path);
+            return Ok(());
+        }
     };
     let mut env = vec![
         (protocol::ENV_PIPE.to_string(), st.pipe_name.clone()),
@@ -250,6 +254,8 @@ pub fn start_pane(app: &AppHandle, pane: PaneId) -> anyhow::Result<()> {
             env.push(("PATH".into(), crate::bundled::pane_path()));
             // before the profile's own env, so a custom PATH there still wins
             env.extend(crate::tmux::pane_env(app, pane));
+            // the workspace's Claude Code / Codex account (CLAUDE_CONFIG_DIR / CODEX_HOME)
+            env.extend(crate::accounts::env_for(app, ws));
             env.extend(prof.env.iter().cloned());
             let cwd = cwd.clone().filter(|c| local_path(&profile, c).is_some()).or_else(|| prof.cwd.clone());
             (prof.command, args, cwd, command)

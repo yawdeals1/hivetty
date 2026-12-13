@@ -100,6 +100,7 @@ pub fn state(app: &AppHandle) -> Value {
                             let (profile, command) = match &p.kind {
                                 PaneKind::Terminal { profile, command, .. } => (profile.clone(), command.clone()),
                                 PaneKind::Browser { url } => ("browser".into(), Some(url.clone())),
+                                PaneKind::Media { path } => ("media".into(), Some(path.clone())),
                             };
                             Some(json!({
                                 "id": id,

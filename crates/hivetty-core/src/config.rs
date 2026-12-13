@@ -48,6 +48,9 @@ pub struct Config {
     /// Commands shown in the command palette for every project.
     pub commands: Vec<CustomCommand>,
     pub updates: UpdatesConfig,
+    /// Extra Claude Code and Codex logins. Each workspace can pick one (sidebar → right-click);
+    /// new terminals there get CLAUDE_CONFIG_DIR / CODEX_HOME pointing at that account's folder.
+    pub accounts: AccountsConfig,
 }
 
 impl Default for Config {
@@ -68,7 +71,77 @@ impl Default for Config {
             editor: None,
             commands: Vec::new(),
             updates: UpdatesConfig::default(),
+            accounts: AccountsConfig::default(),
         }
+    }
+}
+
+/// Coding-agent tools that support more than one login.
+pub const ACCOUNT_TOOLS: [&str; 2] = ["claude", "codex"];
+
+/// Account id meaning "the tool's own login" (~/.claude, ~/.codex): no override.
+pub const DEFAULT_ACCOUNT: &str = "default";
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct AccountsConfig {
+    /// Claude Code accounts (each has its own CLAUDE_CONFIG_DIR).
+    pub claude: Vec<Account>,
+    /// Codex accounts (each has its own CODEX_HOME).
+    pub codex: Vec<Account>,
+    /// Account id new terminals use for Claude Code unless the workspace picks another.
+    /// Unset or "default": Claude Code's own login.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_claude: Option<String>,
+    /// Account id new terminals use for Codex unless the workspace picks another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_codex: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Account {
+    /// Short unique id (letters, digits, dashes).
+    pub id: String,
+    /// Name shown in menus, e.g. "Work".
+    pub name: String,
+    /// Config folder for this login. Unset: `<Hivetty data>/accounts/<tool>/<id>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+}
+
+impl AccountsConfig {
+    pub fn list(&self, tool: &str) -> &[Account] {
+        match tool {
+            "claude" => &self.claude,
+            "codex" => &self.codex,
+            _ => &[],
+        }
+    }
+
+    pub fn list_mut(&mut self, tool: &str) -> Option<&mut Vec<Account>> {
+        match tool {
+            "claude" => Some(&mut self.claude),
+            "codex" => Some(&mut self.codex),
+            _ => None,
+        }
+    }
+
+    pub fn default_for(&self, tool: &str) -> Option<&str> {
+        match tool {
+            "claude" => self.default_claude.as_deref(),
+            "codex" => self.default_codex.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The account a workspace's new terminals use for `tool`: the workspace's pick, else the
+    /// default, falling back to the tool's own login when the id no longer exists.
+    pub fn effective<'a>(&'a self, tool: &str, workspace_pick: Option<&str>) -> Option<&'a Account> {
+        let id = workspace_pick.or(self.default_for(tool))?;
+        if id == DEFAULT_ACCOUNT {
+            return None;
+        }
+        self.list(tool).iter().find(|a| a.id == id)
     }
 }
 

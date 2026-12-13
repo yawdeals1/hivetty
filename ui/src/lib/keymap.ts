@@ -69,6 +69,8 @@ export const defaultBindings: Record<string, string> = {
   "ctrl+shift+i": "notifications.toggle",
   "ctrl+shift+u": "notifications.jumpUnread",
   "ctrl+shift+b": "sidebar.toggle",
+  "ctrl+shift+e": "files.toggle",
+  "ctrl+shift+o": "folder.open",
   "ctrl+shift+r": "workspace.rename",
   "ctrl+shift+f": "find.open",
   "ctrl+alt+shift+f": "findFiles.open",

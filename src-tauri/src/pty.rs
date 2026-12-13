@@ -207,6 +207,8 @@ struct Session {
     backend: Backend,
     sink: Arc<Sink>,
     pid: Option<u32>,
+    /// Everything the shell starts, even processes whose parent has exited (ports).
+    job: Option<crate::jobs::PaneJob>,
 }
 
 #[derive(Default)]
@@ -276,7 +278,7 @@ impl PtyManager {
                 }
             })?;
         }
-        let session = Arc::new(Session { backend: Backend::Local { master: Mutex::new(pair.master), input, killer: Mutex::new(killer) }, sink: sink.clone(), pid });
+        let session = Arc::new(Session { backend: Backend::Local { master: Mutex::new(pair.master), input, killer: Mutex::new(killer) }, sink: sink.clone(), pid, job: pid.and_then(crate::jobs::PaneJob::attach) });
         self.sessions.lock().insert(pane, session);
         let me = self.sessions.clone();
         std::thread::Builder::new().name(format!("pty-wait-{pane}")).spawn(move || {
@@ -324,7 +326,7 @@ impl PtyManager {
                 return Err(e);
             }
         };
-        self.sessions.lock().insert(pane, Arc::new(Session { backend: Backend::Host(host), sink, pid }));
+        self.sessions.lock().insert(pane, Arc::new(Session { backend: Backend::Host(host), sink, pid, job: pid.and_then(crate::jobs::PaneJob::attach) }));
         Ok(())
     }
 
@@ -342,7 +344,7 @@ impl PtyManager {
             }
         };
         sink.replaying.store(false, Ordering::Relaxed);
-        self.sessions.lock().insert(pane, Arc::new(Session { backend: Backend::Host(host.clone()), sink, pid: r.pid }));
+        self.sessions.lock().insert(pane, Arc::new(Session { backend: Backend::Host(host.clone()), sink, pid: r.pid, job: r.pid.and_then(crate::jobs::PaneJob::attach) }));
         Ok(r.exited.then_some(r.code))
     }
 
@@ -455,8 +457,19 @@ impl PtyManager {
         self.get(pane)?.pid
     }
 
-    pub fn pids(&self) -> Vec<(PaneId, u32)> {
-        self.sessions.lock().iter().filter_map(|(k, s)| s.pid.map(|p| (*k, p))).collect()
+    /// Per pane: the shell's pid followed by every process in its job (orphans included).
+    pub fn process_roots(&self) -> Vec<(PaneId, Vec<u32>)> {
+        let sessions: Vec<_> = self.sessions.lock().iter().map(|(k, s)| (*k, s.clone())).collect();
+        sessions
+            .into_iter()
+            .filter_map(|(k, s)| {
+                let mut pids: Vec<u32> = s.pid.into_iter().collect();
+                if let Some(j) = &s.job {
+                    pids.extend(j.pids());
+                }
+                (!pids.is_empty()).then_some((k, pids))
+            })
+            .collect()
     }
 }
 

@@ -3,6 +3,7 @@ import type { Id, LayoutNode, Surface } from "../types";
 import { api } from "../lib/api";
 import { TerminalPane } from "./TerminalPane";
 import { BrowserPane } from "./BrowserPane";
+import { MediaPane } from "./MediaPane";
 import { useStore } from "../state/store";
 
 export function SurfaceView({ surface }: { surface: Surface }) {
@@ -69,5 +70,6 @@ function Leaf({ pane, surface }: { pane: Id; surface: Surface }) {
   const p = useStore((s) => s.model.panes[pane]);
   if (!p) return null;
   if (p.kind.type === "terminal") return <TerminalPane pane={p} focused={surface.focused === pane} multi={surface.root.type === "split"} />;
+  if (p.kind.type === "media") return <MediaPane pane={p} focused={surface.focused === pane} multi={surface.root.type === "split"} />;
   return <BrowserPane pane={p} focused={surface.focused === pane} multi={surface.root.type === "split"} />;
 }

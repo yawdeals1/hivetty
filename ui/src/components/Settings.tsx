@@ -7,14 +7,15 @@ import { closeOverlay } from "./Overlays";
 import { checkForUpdates, installUpdate } from "../lib/updates";
 import { fromTerminal, MATCH_TERMINAL, UI_THEMES, type UiTheme } from "../lib/uithemes";
 import { pickTheme } from "../lib/termutil";
-import type { CommandTarget, Config, CustomCommand, HostStatus, Theme } from "../types";
+import type { AccountStatus, AccountTool, CommandTarget, Config, CustomCommand, HostStatus, Theme } from "../types";
 
-type Section = "appearance" | "terminal" | "shells" | "session" | "keyboard" | "commands" | "updates";
+export type Section = "appearance" | "terminal" | "shells" | "accounts" | "session" | "keyboard" | "commands" | "updates";
 
 const SECTIONS: [Section, string][] = [
   ["appearance", "Appearance"],
   ["terminal", "Terminal"],
   ["shells", "Shells"],
+  ["accounts", "Accounts"],
   ["session", "Session"],
   ["keyboard", "Keyboard"],
   ["commands", "Commands"],
@@ -87,7 +88,11 @@ const num = (s: string) => {
 
 export function Settings() {
   const cs = useStore((s) => s.config);
-  const [section, setSection] = useState<Section>("appearance");
+  const [section, setSectionState] = useState<Section>(() => useStore.getState().settingsSection ?? "appearance");
+  const setSection = (s: Section) => {
+    setSectionState(s);
+    useStore.getState().set({ settingsSection: null });
+  };
   const [error, setError] = useState<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   // Focus the dialog itself (not the first nav item) so Escape works without a focus ring.
@@ -139,6 +144,7 @@ export function Settings() {
           {section === "appearance" && <Appearance c={c} builtin={cs.builtin_themes} save={save} />}
           {section === "terminal" && <TerminalSection c={c} save={save} />}
           {section === "shells" && <Shells c={c} save={save} />}
+          {section === "accounts" && <AccountsSection c={c} />}
           {section === "session" && <SessionSection c={c} save={save} />}
           {section === "keyboard" && <Keyboard c={c} save={save} />}
           {section === "commands" && <Commands c={c} save={save} />}
@@ -507,6 +513,119 @@ function HostRow() {
         </button>
       )}
     </Row>
+  );
+}
+
+const TOOL_LABEL: Record<AccountTool, string> = { claude: "Claude Code", codex: "Codex" };
+
+function AccountsSection({ c }: { c: Config }) {
+  const [status, setStatus] = useState<AccountStatus[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [adding, setAdding] = useState<AccountTool | null>(null);
+  const refresh = () => api.accountsStatus().then(setStatus).catch((e) => setErr(String(e)));
+  // re-read after config changes, and every few seconds so a finished sign-in shows up
+  useEffect(() => {
+    void refresh();
+    const t = setInterval(refresh, 4000);
+    return () => clearInterval(t);
+  }, [c.accounts]);
+  const run = (p: Promise<unknown>) => p.then(() => { setErr(null); return refresh(); }).catch((e) => setErr(String(e)));
+
+  return (
+    <section>
+      <h2>Accounts</h2>
+      <div className="set-hint set-lede">
+        Keep several Claude Code and Codex logins and pick one per workspace (right-click a workspace in the sidebar). Each account is its own config
+        folder, passed to new terminals as <span className="mono">CLAUDE_CONFIG_DIR</span> / <span className="mono">CODEX_HOME</span>, so workspaces on different accounts run side by side. Running terminals keep the account they started with.
+      </div>
+      {err && <div className="set-problems"><div className="err">{err}</div></div>}
+      {(["claude", "codex"] as AccountTool[]).map((tool) => {
+        const rows = status?.filter((s) => s.tool === tool) ?? [];
+        return (
+          <div key={tool} className="acct-tool">
+            <h3>{TOOL_LABEL[tool]}</h3>
+            <div className="set-list">
+              {rows.map((a) => (
+                <div key={a.id} className={`set-item acct ${a.is_default ? "is-default" : ""}`}>
+                  <div className="acct-main">
+                    <div className="acct-name">
+                      {a.name}
+                      {a.is_default && <span className="acct-badge">Default</span>}
+                    </div>
+                    <div className="set-hint">
+                      <span className={`acct-dot ${a.signed_in ? "ok" : ""}`} />
+                      {a.signed_in ? `Signed in${a.who ? ` as ${a.who}` : ""}` : "Not signed in"}
+                      <span className="mono acct-dir" title={a.dir}> · {a.dir}</span>
+                    </div>
+                  </div>
+                  <div className="set-control">
+                    <button onClick={() => run(api.accountSignIn(tool, a.id))} title="Opens a workspace running the sign-in with this account">
+                      {a.signed_in ? "Switch login" : "Sign in"}
+                    </button>
+                    {!a.is_default && <button onClick={() => run(api.accountSetDefault(tool, a.id))}>Make default</button>}
+                    {a.id !== "default" && (
+                      <button
+                        className="danger"
+                        onClick={() => {
+                          if (!window.confirm(`Remove the ${TOOL_LABEL[tool]} account "${a.name}" from Hivetty?`)) return;
+                          const del = a.managed && window.confirm(`Also delete its folder (login, history, settings)?\n${a.dir}\n\nCancel keeps the folder.`);
+                          void run(api.accountRemove(tool, a.id, del));
+                        }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {adding === tool ? (
+              <AddAccount tool={tool} onDone={() => setAdding(null)} onAdded={(id) => { setAdding(null); void run(api.accountSignIn(tool, id)); }} />
+            ) : (
+              <button onClick={() => setAdding(tool)}>Add {TOOL_LABEL[tool]} account…</button>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function AddAccount({ tool, onDone, onAdded }: { tool: AccountTool; onDone: () => void; onAdded: (id: string) => void }) {
+  const [name, setName] = useState("");
+  const [copy, setCopy] = useState(true);
+  const [dir, setDir] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const add = () => {
+    setBusy(true);
+    api
+      .accountAdd(tool, name, copy, dir ?? undefined)
+      .then((a) => onAdded(a.id))
+      .catch((e) => setErr(String(e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="acct-add">
+      <div className="set-form">
+        <input autoFocus placeholder="Name, e.g. Work" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && name.trim() && add()} />
+        <button disabled={!name.trim() || busy} onClick={add}>Add and sign in</button>
+        <button onClick={onDone}>Cancel</button>
+      </div>
+      {!dir && (
+        <label className="fif-check">
+          <input type="checkbox" checked={copy} onChange={() => setCopy((v) => !v)} /> Copy my settings{tool === "claude" ? " (settings.json, CLAUDE.md, agents, commands, skills)" : " (config.toml, AGENTS.md, prompts, skills)"}
+        </label>
+      )}
+      <div className="set-hint">
+        {dir ? (
+          <>Uses existing folder <span className="mono">{dir}</span> <button className="linkish" onClick={() => setDir(null)}>use a new one</button></>
+        ) : (
+          <>A new folder is made under Hivetty's data folder. <button className="linkish" onClick={() => api.pickFolder("Existing config folder").then((d) => d && setDir(d))}>Use an existing config folder instead…</button></>
+        )}
+      </div>
+      {err && <div className="err">{err}</div>}
+    </div>
   );
 }
 

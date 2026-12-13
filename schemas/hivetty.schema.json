@@ -127,6 +127,14 @@
         "channel": "stable",
         "check": true
       }
+    },
+    "accounts": {
+      "description": "Extra Claude Code and Codex logins. Each workspace can pick one (sidebar → right-click);\nnew terminals there get CLAUDE_CONFIG_DIR / CODEX_HOME pointing at that account's folder.",
+      "$ref": "#/$defs/AccountsConfig",
+      "default": {
+        "claude": [],
+        "codex": []
+      }
     }
   },
   "$defs": {
@@ -543,6 +551,65 @@
           "type": "string",
           "const": "nightly"
         }
+      ]
+    },
+    "AccountsConfig": {
+      "type": "object",
+      "properties": {
+        "claude": {
+          "description": "Claude Code accounts (each has its own CLAUDE_CONFIG_DIR).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Account"
+          },
+          "default": []
+        },
+        "codex": {
+          "description": "Codex accounts (each has its own CODEX_HOME).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Account"
+          },
+          "default": []
+        },
+        "default_claude": {
+          "description": "Account id new terminals use for Claude Code unless the workspace picks another.\nUnset or \"default\": Claude Code's own login.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default_codex": {
+          "description": "Account id new terminals use for Codex unless the workspace picks another.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "Account": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Short unique id (letters, digits, dashes).",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name shown in menus, e.g. \"Work\".",
+          "type": "string"
+        },
+        "dir": {
+          "description": "Config folder for this login. Unset: `<Hivetty data>/accounts/<tool>/<id>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ]
     }
   }

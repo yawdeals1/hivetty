@@ -3,6 +3,7 @@ import type { Pane } from "../types";
 import { api } from "../lib/api";
 import { fitTerminal, focusTerminal, mountTerminal } from "../lib/terminals";
 import { useStore } from "../state/store";
+import { AgentImageTray } from "./AgentImageTray";
 
 export function TerminalPane({ pane, focused, multi }: { pane: Pane; focused: boolean; multi: boolean }) {
   const slot = useRef<HTMLDivElement>(null);
@@ -33,6 +34,7 @@ export function TerminalPane({ pane, focused, multi }: { pane: Pane; focused: bo
       }}
     >
       <div ref={slot} className="xterm-slot" />
+      <AgentImageTray pane={pane} />
       {status && (
         <div className={`pane-status ${status.kind}`} role="status">
           {status.kind === "busy" && <span className="spinner" />}

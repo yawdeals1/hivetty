@@ -12,6 +12,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TabBar } from "./components/TabBar";
 import { SurfaceView } from "./components/PaneTree";
 import { NotificationPanel } from "./components/NotificationPanel";
+import { FilesPanel } from "./components/FilesPanel";
 import { CommandPalette, FindBar, RenameDialog } from "./components/Overlays";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { exitFullscreen, pageFullscreen } from "./lib/fullscreen";
@@ -69,6 +70,7 @@ export default function App() {
   const model = useStore((s) => s.model);
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const notificationsOpen = useStore((s) => s.notificationsOpen);
+  const filesOpen = useStore((s) => s.filesOpen);
   const overlay = useStore((s) => s.overlay);
   const configError = useStore((s) => s.config?.error ?? null);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -97,6 +99,8 @@ export default function App() {
       }),
       // A page in a browser pane entered/left fullscreen (e.g. a video's fullscreen button).
       listen<{ pane: Id; on: boolean }>("browser-fullscreen", (e) => pageFullscreen(e.payload.pane, e.payload.on)),
+      // `hivetty open <folder>` opened a workspace on a folder: show it.
+      listen("show-files", () => useStore.getState().set({ filesOpen: true })),
       listen<UpdateStatus>("update-status", (e) => useStore.getState().set({ update: e.payload })),
       listen<{ pane: Id } & PaneStatus>("pane-status", (e) => showPaneStatus(e.payload.pane, { text: e.payload.text, kind: e.payload.kind })),
       // Files dropped on a terminal: paste their paths (ssh panes upload them first).
@@ -181,8 +185,12 @@ export default function App() {
   }, [model, ws]);
 
   return (
-    <div className={`app ${sidebarOpen ? "" : "no-sidebar"} ${notificationsOpen ? "with-notifs" : ""} ${fullscreen ? "pane-fullscreen" : ""}`}>
+    <div
+      className={`app ${sidebarOpen ? "" : "no-sidebar"} ${notificationsOpen ? "with-notifs" : ""} ${filesOpen ? "with-files" : ""} ${fullscreen ? "pane-fullscreen" : ""}`}
+      style={{ gridTemplateColumns: [sidebarOpen && "var(--sidebar-w)", filesOpen && "var(--files-w)", "minmax(0, 1fr)", notificationsOpen && "var(--notif-w)"].filter(Boolean).join(" ") }}
+    >
       {sidebarOpen && <Sidebar />}
+      {filesOpen && <FilesPanel />}
       <main className="main">
         {configError && configError !== dismissed && (
           <div className="config-banner" role="alert">

@@ -2,6 +2,7 @@ import { api } from "./api";
 import { activeSurface, activeWorkspace, focusedPane, useStore } from "../state/store";
 import { clearScrollback, setFontSize } from "./terminals";
 import { toggleBrowserFullscreen } from "./fullscreen";
+import { openFolder } from "./files";
 import type { CustomCommand, Dir } from "../types";
 
 export interface Action {
@@ -137,6 +138,8 @@ export function buildActions(): Action[] {
     { id: "notifications.markAllRead", title: "Mark All Notifications Read", run: () => api.markAllRead() },
     { id: "notifications.clear", title: "Clear All Notifications", run: () => api.clearNotifications() },
     { id: "sidebar.toggle", title: "Toggle Sidebar", run: () => st().set({ sidebarOpen: !st().sidebarOpen }) },
+    { id: "files.toggle", title: "Toggle File Explorer", run: () => st().set({ filesOpen: !st().filesOpen }) },
+    { id: "folder.open", title: "Open Folder…", detail: "new workspace in a folder", run: () => openFolder() },
     { id: "find.open", title: "Find in Terminal", run: () => st().set({ overlay: "find" }) },
     { id: "findFiles.open", title: "Find in Files", run: () => st().set({ overlay: "findFiles" }) },
     { id: "settings.open", title: "Settings", run: () => st().set({ overlay: "settings" }) },

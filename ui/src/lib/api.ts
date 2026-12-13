@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { BrowserProfile, ConfigState, CustomCommand, Dir, FindMessage, FindOpts, HostStatus, Id, ImportReport, Info, Model, Theme, UpdateStatus } from "../types";
+import type { Account, AccountStatus, AgentImage, AccountTool, BrowserProfile, FsEntry, FsStat, ConfigState, CustomCommand, Dir, FindMessage, FindOpts, HostStatus, Id, ImportReport, Info, Model, Theme, UpdateStatus } from "../types";
 
 export const api = {
   getState: () => invoke<Model>("get_state"),
@@ -87,5 +87,24 @@ export const api = {
     ch.onmessage = onProgress;
     return invoke("update_install", { progress: ch });
   },
+  fsList: (path: string) => invoke<FsEntry[]>("fs_list", { path }),
+  fsStat: (path: string) => invoke<FsStat>("fs_stat", { path }),
+  mediaOpen: (path: string, near?: Id) => invoke<Id>("media_open", { path, near }),
+  mediaShow: (pane: Id, path: string) => invoke("media_show", { pane, path }),
+  agentImages: (session: string) => invoke<AgentImage[]>("agent_images", { session }),
+  agentImage: (session: string, index: number) => invoke<{ media_type: string; data: string }>("agent_image", { session, index }),
+  pickFolder: (title?: string, start?: string) => invoke<string | null>("pick_folder", { title, start }),
+  openFolderWorkspace: (path: string) => invoke<[Id, Id]>("open_folder_workspace", { path }),
+  workspaceSetFolder: (workspace: Id, path: string | null) => invoke("workspace_set_folder", { workspace, path }),
+  terminalHere: (path: string) => invoke<Id>("terminal_here", { path }),
+  revealPath: (path: string) => invoke("reveal_path", { path }),
+  openPath: (path: string) => invoke("open_path", { path }),
+  accountsStatus: () => invoke<AccountStatus[]>("accounts_status"),
+  accountAdd: (tool: AccountTool, name: string, copySettings: boolean, dir?: string) => invoke<Account>("account_add", { tool, name, dir, copySettings }),
+  accountRemove: (tool: AccountTool, id: string, deleteFiles: boolean) => invoke("account_remove", { tool, id, deleteFiles }),
+  accountSetDefault: (tool: AccountTool, id: string) => invoke("account_set_default", { tool, id }),
+  accountSignIn: (tool: AccountTool, id: string) => invoke("account_sign_in", { tool, id }),
+  /** id: account id, "default" (the tool's own login), or null to follow the settings default */
+  workspaceSetAccount: (workspace: Id, tool: AccountTool, id: string | null) => invoke("workspace_set_account", { workspace, tool, id }),
   browserSuggest: (query: string) => invoke<{ url: string; title: string }[]>("browser_suggest", { query }),
 };

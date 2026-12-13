@@ -554,3 +554,101 @@ pub fn ui_ready(app: AppHandle, script_ms: Option<f64>, frame_ms: Option<f64>, b
 pub fn debug_log(msg: String) {
     eprintln!("[ui] {msg}");
 }
+
+// ---- files, media, folders ----
+
+#[tauri::command(async)]
+pub fn fs_list(path: String) -> R<Vec<crate::files::Entry>> {
+    crate::files::list(&path)
+}
+
+#[tauri::command(async)]
+pub fn fs_stat(path: String) -> crate::files::Stat {
+    crate::files::stat(&path)
+}
+
+/// Show an image/video/audio file in a media pane beside `near`.
+#[tauri::command(async)]
+pub fn media_open(app: AppHandle, path: String, near: Option<PaneId>) -> R<PaneId> {
+    crate::files::open_media(&app, &path, near).map_err(e)
+}
+
+/// Point a media pane at another file.
+#[tauri::command(async)]
+pub fn media_show(app: AppHandle, pane: PaneId, path: String) -> R<()> {
+    crate::files::show_in_pane(&app, pane, &path).map_err(e)
+}
+
+/// Images in a Claude Code session's transcript (pasted, or returned by tools like screenshots).
+#[tauri::command(async)]
+pub fn agent_images(session: String) -> R<Vec<crate::agent_images::ImageMeta>> {
+    crate::agent_images::list(&session).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn agent_image(session: String, index: usize) -> R<crate::agent_images::ImageData> {
+    crate::agent_images::get(&session, index).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn pick_folder(app: AppHandle, title: Option<String>, start: Option<String>) -> Option<String> {
+    crate::files::pick_folder(&app, title.as_deref().unwrap_or("Open folder"), start)
+}
+
+#[tauri::command(async)]
+pub fn open_folder_workspace(app: AppHandle, path: String) -> R<(WorkspaceId, PaneId)> {
+    crate::files::open_folder_workspace(&app, &path).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn workspace_set_folder(app: AppHandle, workspace: WorkspaceId, path: Option<String>) -> R<()> {
+    crate::files::set_workspace_folder(&app, workspace, path).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn terminal_here(app: AppHandle, path: String) -> R<PaneId> {
+    crate::files::terminal_here(&app, &path).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn reveal_path(path: String) -> R<()> {
+    crate::files::reveal(&path).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn open_path(app: AppHandle, path: String) -> R<()> {
+    crate::files::open_default(&app, &path).map_err(e)
+}
+
+// ---- Claude Code / Codex accounts ----
+
+#[tauri::command(async)]
+pub fn accounts_status(app: AppHandle) -> Vec<crate::accounts::Status> {
+    crate::accounts::status(&app)
+}
+
+#[tauri::command(async)]
+pub fn account_add(app: AppHandle, tool: String, name: String, dir: Option<String>, copy_settings: bool) -> R<hivetty_core::config::Account> {
+    crate::accounts::add(&app, &tool, &name, dir, copy_settings)
+}
+
+#[tauri::command(async)]
+pub fn account_remove(app: AppHandle, tool: String, id: String, delete_files: bool) -> R<()> {
+    crate::accounts::remove(&app, &tool, &id, delete_files)
+}
+
+#[tauri::command(async)]
+pub fn account_set_default(app: AppHandle, tool: String, id: String) -> R<()> {
+    crate::accounts::set_default(&app, &tool, &id)
+}
+
+#[tauri::command(async)]
+pub fn account_sign_in(app: AppHandle, tool: String, id: String) -> R<()> {
+    crate::accounts::sign_in(&app, &tool, &id)
+}
+
+/// `id`: an account id, "default" (the tool's own login) or null (use the settings default).
+#[tauri::command(async)]
+pub fn workspace_set_account(app: AppHandle, workspace: WorkspaceId, tool: String, id: Option<String>) -> R<()> {
+    crate::accounts::set_workspace(&app, workspace, &tool, id)
+}
