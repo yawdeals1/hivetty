@@ -179,6 +179,8 @@ pub fn apply(app: &AppHandle, loaded: Loaded) {
     *st.default_profile.lock() = default;
     let _ = app.emit("config", state(&st));
     let _ = app.emit("info", crate::commands::info(&st));
+    // the default account may have changed: open terminals pick it up on their next command
+    crate::accounts::sync_env_files(app, false);
 }
 
 /// Poll the config file for changes (cheap: one metadata call per second) and reload.

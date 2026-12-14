@@ -256,6 +256,11 @@ pub fn start_pane(app: &AppHandle, pane: PaneId) -> anyhow::Result<()> {
             env.extend(crate::tmux::pane_env(app, pane));
             // the workspace's Claude Code / Codex account (CLAUDE_CONFIG_DIR / CODEX_HOME)
             env.extend(crate::accounts::env_for(app, ws));
+            // ...and where the shell re-reads it, so a later account change reaches this terminal
+            if let Some(ws) = ws {
+                crate::accounts::write_env_file(app, ws);
+                env.push(("HIVETTY_ACCOUNT_ENV".into(), crate::accounts::env_file(ws).display().to_string()));
+            }
             env.extend(prof.env.iter().cloned());
             let cwd = cwd.clone().filter(|c| local_path(&profile, c).is_some()).or_else(|| prof.cwd.clone());
             (prof.command, args, cwd, command)

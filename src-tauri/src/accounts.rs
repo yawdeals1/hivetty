@@ -71,6 +71,95 @@ pub fn env_for(app: &AppHandle, ws: Option<WorkspaceId>) -> Vec<(String, String)
         .collect()
 }
 
+fn env_dir() -> PathBuf {
+    managed_root().join("env")
+}
+
+/// The file a workspace's shells re-read before each command (HIVETTY_ACCOUNT_ENV), so picking
+/// an account also reaches terminals that were already open, not just ones started afterwards.
+pub fn env_file(ws: WorkspaceId) -> PathBuf {
+    env_dir().join(format!("{ws}.env"))
+}
+
+/// `NAME=value` per account variable; an empty value means "unset". With no override the value
+/// is what a fresh shell would inherit from Hivetty itself.
+fn env_file_text(app: &AppHandle, ws: WorkspaceId) -> String {
+    let set = env_for(app, Some(ws));
+    ACCOUNT_TOOLS
+        .iter()
+        .map(|tool| {
+            let name = env_var(tool);
+            let v = set.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).or_else(|| std::env::var(name).ok()).unwrap_or_default();
+            format!("{name}={v}\n")
+        })
+        .collect()
+}
+
+/// Bring a workspace's account file up to date (no write when nothing changed).
+pub fn write_env_file(app: &AppHandle, ws: WorkspaceId) {
+    let p = env_file(ws);
+    let text = env_file_text(app, ws);
+    if std::fs::read_to_string(&p).ok().as_deref() == Some(text.as_str()) {
+        return;
+    }
+    if crate::config::write_atomic(&p, text.as_bytes()).is_err() {
+        // a shell reading it at that instant blocks the rename; write in place instead
+        let _ = std::fs::write(&p, text.as_bytes());
+    }
+}
+
+/// Refresh every workspace's account file (the settings default changed). `prune`: also delete
+/// files of workspaces that no longer exist.
+pub fn sync_env_files(app: &AppHandle, prune: bool) {
+    let ids: Vec<WorkspaceId> = app.state::<AppState>().model.lock().workspaces.iter().map(|w| w.id).collect();
+    for ws in &ids {
+        write_env_file(app, *ws);
+    }
+    if prune {
+        let keep: std::collections::HashSet<String> = ids.iter().map(|w| format!("{w}.env")).collect();
+        for e in std::fs::read_dir(env_dir()).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !keep.contains(&name) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+/// Settings file of a Claude config folder.
+fn claude_settings(dir: &Path) -> PathBuf {
+    dir.join("settings.json")
+}
+
+/// Keep an extra Claude login looking like the main one. Claude's first-run setup writes
+/// `"theme": "auto"` into a new account's settings, which renders differently from the main
+/// login (dark unless picked otherwise). Only an unset or "auto" theme is changed, so a theme
+/// picked on purpose for that account stays.
+pub fn match_look(tool: &str, dir: &Path) {
+    if tool != "claude" {
+        return;
+    }
+    let main = read_json(&claude_settings(&default_dir(tool))).unwrap_or(Value::Null);
+    let want = main.get("theme").and_then(Value::as_str).unwrap_or("dark").to_string();
+    let path = claude_settings(dir);
+    let mut cur = match read_json(&path) {
+        Some(Value::Object(m)) => m,
+        Some(_) => return, // not ours to fix
+        None if path.exists() => return,
+        None => serde_json::Map::new(),
+    };
+    let have = cur.get("theme").and_then(Value::as_str);
+    if have == Some(want.as_str()) || !matches!(have, None | Some("auto")) {
+        return;
+    }
+    cur.insert("theme".into(), Value::String(want));
+    if let Ok(text) = serde_json::to_string_pretty(&Value::Object(cur)) {
+        if let Err(e) = crate::config::write_atomic(&path, text.as_bytes()) {
+            eprintln!("updating {}: {e}", path.display());
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct Status {
     pub tool: String,
@@ -203,10 +292,13 @@ pub fn ensure_hooks(app: &AppHandle) {
                 for a in cfg.list(tool) {
                     let dir = dir_of(tool, a);
                     if dir.is_dir() {
+                        match_look(tool, &dir);
                         install_hooks(&app, tool, &dir);
                     }
                 }
             }
+            crate::app::wait_restored();
+            sync_env_files(&app, true);
         })
         .ok();
 }
@@ -252,6 +344,7 @@ pub fn add(app: &AppHandle, tool: &str, name: &str, dir: Option<String>, copy_se
             }
         }
     }
+    match_look(tool, &folder);
     list.push(account.clone());
     save_list(app, tool, &list)?;
     let (app2, tool2) = (app.clone(), tool.to_string());
@@ -309,6 +402,8 @@ pub fn set_workspace(app: &AppHandle, ws: WorkspaceId, tool: &str, id: Option<St
             None => m.workspaces[i].accounts.remove(tool),
         };
     }
+    // before anything else, so the very next command in an open terminal already uses it
+    write_env_file(app, ws);
     emit_state(app);
     Ok(())
 }
@@ -321,6 +416,25 @@ pub fn sign_in(app: &AppHandle, tool: &str, id: &str) -> Result<(), String> {
     } else {
         st.config.lock().config.accounts.list(tool).iter().find(|a| a.id == id).map(|a| a.name.clone()).ok_or("no such account")?
     };
+    if id != DEFAULT_ACCOUNT {
+        if let Some(a) = st.config.lock().config.accounts.list(tool).iter().find(|a| a.id == id) {
+            let dir = dir_of(tool, a);
+            let _ = std::fs::create_dir_all(&dir);
+            match_look(tool, &dir);
+            // Claude's first-run setup writes its theme pick during sign-in; put the main
+            // login's theme back once it does (Claude reloads its settings live).
+            let tool = tool.to_string();
+            std::thread::Builder::new()
+                .name("account-look".into())
+                .spawn(move || {
+                    for _ in 0..300 {
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        match_look(&tool, &dir);
+                    }
+                })
+                .ok();
+        }
+    }
     let command = if tool == "codex" { "codex login" } else { "claude" };
     let kind = st.terminal_kind(None, None, Some(command.to_string()));
     let (ws, pane) = {

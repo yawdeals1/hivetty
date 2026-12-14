@@ -1,4 +1,4 @@
-import { useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { paneLabel, panesOf, shortPath, useStore, workspaceUnread } from "../state/store";
 import type { AccountTool, Config, Model, Workspace } from "../types";
@@ -151,7 +151,7 @@ function AccountMenu({ ws, cfg, onDone }: { ws: Workspace; cfg: Config | undefin
           </div>
         );
       })}
-      <div className="menu-hint">Applies to new terminals in this workspace.</div>
+      <div className="menu-hint">Applies to the next command in this workspace's terminals (running sessions keep their account).</div>
     </>
   );
 }
@@ -194,7 +194,7 @@ function WorkspaceItem({
   onReorderStart: (index: number, e: ReactPointerEvent<HTMLElement>) => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [ctx, setCtx] = useState(false);
+  const [ctx, setCtx] = useState<{ x: number; y: number } | null>(null);
   const active = model.active_workspace === ws.id;
   const unread = workspaceUnread(model, ws.id);
   const surface = ws.surfaces.find((s) => s.id === ws.active_surface);
@@ -230,9 +230,9 @@ function WorkspaceItem({
       onDoubleClick={() => setEditing(true)}
       onContextMenu={(e) => {
         e.preventDefault();
-        setCtx(true);
+        setCtx({ x: e.clientX, y: e.clientY });
       }}
-      onMouseLeave={() => setCtx(false)}
+      onMouseLeave={() => setCtx(null)}
     >
       <div className="ws-row">
         <span className="ws-index">{index < 8 ? index + 1 : ""}</span>
@@ -311,12 +311,12 @@ Right-click the workspace to change it`}>
       )}
       {latest && <div className={`ws-notif ${latest.read ? "" : "unread"}`}>{latest.title ? `${latest.title}: ` : ""}{latest.body}</div>}
       {ctx && (
-        <div className="menu ctx" onClick={(e) => e.stopPropagation()}>
-          <div className="menu-item" onClick={() => { setCtx(false); setEditing(true); }}>Rename</div>
+        <FloatingMenu at={ctx} onClose={() => setCtx(null)}>
+          <div className="menu-item" onClick={() => { setCtx(null); setEditing(true); }}>Rename</div>
           <div
             className="menu-item"
             onClick={() => {
-              setCtx(false);
+              setCtx(null);
               const d = window.prompt("Workspace description", ws.description ?? "");
               if (d !== null) api.updateWorkspace(ws.id, { description: d });
             }}
@@ -326,7 +326,7 @@ Right-click the workspace to change it`}>
           <div
             className="menu-item"
             onClick={async () => {
-              setCtx(false);
+              setCtx(null);
               const dir = await api.pickFolder(`Folder for ${ws.name}`, ws.folder ?? undefined);
               if (dir) {
                 await api.workspaceSetFolder(ws.id, dir);
@@ -337,7 +337,7 @@ Right-click the workspace to change it`}>
             {ws.folder ? "Change folder…" : "Set folder…"}
           </div>
           <div className="menu-sep" />
-          <AccountMenu ws={ws} cfg={cfg} onDone={() => setCtx(false)} />
+          <AccountMenu ws={ws} cfg={cfg} onDone={() => setCtx(null)} />
           <div className="menu-sep" />
           <div className="menu-colors">
             {COLORS.map((c) => (
@@ -345,8 +345,41 @@ Right-click the workspace to change it`}>
             ))}
           </div>
           <div className="menu-item danger" onClick={() => api.closeWorkspace(ws.id)}>Close workspace</div>
-        </div>
+        </FloatingMenu>
       )}
+    </div>
+  );
+}
+
+/** A right-click menu at the pointer, kept fully inside the window (the sidebar is narrow, and a
+ * menu anchored to it got cut off at the window's left edge). */
+function FloatingMenu({ at, onClose, children }: { at: { x: number; y: number }; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: at.x - 4, top: at.y - 4 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const pad = 8;
+    const { width, height } = el.getBoundingClientRect();
+    setPos({
+      left: Math.max(pad, Math.min(at.x - 4, window.innerWidth - width - pad)),
+      top: Math.max(pad, Math.min(at.y - 4, window.innerHeight - height - pad)),
+    });
+  }, [at.x, at.y]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", key);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose]);
+  // events inside still bubble to the workspace row: don't let them select, drag or rename it
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+  return (
+    <div ref={ref} className="menu ctx" role="menu" style={pos} onClick={stop} onPointerDown={stop} onDoubleClick={stop} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
+      {children}
     </div>
   );
 }

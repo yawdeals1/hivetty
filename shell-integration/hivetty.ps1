@@ -4,10 +4,36 @@ if ($global:__HivettyLoaded) { return }
 $global:__HivettyLoaded = $true
 $global:__HivettyOrigPrompt = $function:prompt
 $global:__HivettyCmdRan = $false
+$global:__HivettyAcctStamp = $null
+$global:__HivettyAcctSet = @{}
+
+# The workspace's Claude Code / Codex account (CLAUDE_CONFIG_DIR / CODEX_HOME) can change while
+# this shell is open: Hivetty rewrites $env:HIVETTY_ACCOUNT_ENV, re-read here before each command.
+function global:__HivettySyncAccounts {
+    $f = $env:HIVETTY_ACCOUNT_ENV
+    if (-not $f) { return }
+    try {
+        $t = [IO.File]::GetLastWriteTimeUtc($f)
+        if ($t -eq $global:__HivettyAcctStamp) { return }
+        $lines = [IO.File]::ReadAllLines($f)
+        $global:__HivettyAcctStamp = $t
+    } catch { return }
+    foreach ($l in $lines) {
+        $i = $l.IndexOf('=')
+        if ($i -lt 1) { continue }
+        $n = $l.Substring(0, $i); $v = $l.Substring($i + 1)
+        $cur = "$([Environment]::GetEnvironmentVariable($n))"
+        # set by hand since Hivetty last set it: leave it alone
+        if ($global:__HivettyAcctSet.ContainsKey($n) -and $cur -ne $global:__HivettyAcctSet[$n]) { continue }
+        if ($v) { [Environment]::SetEnvironmentVariable($n, $v) } else { [Environment]::SetEnvironmentVariable($n, $null) }
+        $global:__HivettyAcctSet[$n] = $v
+    }
+}
 
 function global:prompt {
     $ok = $?
     $code = $global:LASTEXITCODE
+    __HivettySyncAccounts
     $e = [char]27; $st = "$e\"
     $out = ''
     if ($global:__HivettyCmdRan) {
@@ -28,6 +54,7 @@ if (Test-Path Function:\PSConsoleHostReadLine) {
     $global:__HivettyOrigReadLine = $function:PSConsoleHostReadLine
     function global:PSConsoleHostReadLine {
         $line = $global:__HivettyOrigReadLine.Invoke()
+        __HivettySyncAccounts
         if (-not [string]::IsNullOrWhiteSpace($line)) {
             $global:__HivettyCmdRan = $true
             [Console]::Write("$([char]27)]133;C$([char]7)")

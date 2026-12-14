@@ -7,6 +7,7 @@ import { api } from "./lib/api";
 import { activeWorkspace, focusedPane, panesOf, useStore } from "./state/store";
 import { actionFor, currentBindings, setBindings } from "./lib/keymap";
 import { commandActionId, refreshCommands, runAction } from "./lib/actions";
+import { disposeMissingPlayers } from "./lib/mediaplayers";
 import { applySettings, disposeMissing, flushScrollback, pickTheme, refitAll, settingsFromConfig } from "./lib/terminals";
 import { Sidebar } from "./components/Sidebar";
 import { TabBar } from "./components/TabBar";
@@ -172,6 +173,7 @@ export default function App() {
   useEffect(() => {
     const live = new Set(model.workspaces.flatMap((w) => w.surfaces.flatMap((s) => panesOf(s.root))));
     disposeMissing(live);
+    disposeMissingPlayers(live);
   }, [model]);
 
   // Window title + taskbar attention

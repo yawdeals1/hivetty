@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Pane } from "../types";
 import { api } from "../lib/api";
 import { basename, useStore } from "../state/store";
 import { CopyIcon, ExternalIcon, RevealIcon } from "./icons";
 import { fileUrl, formatSize, mediaKind, parentDir } from "../lib/files";
+import { disposePlayer, mountPlayer, parkPlayer } from "../lib/mediaplayers";
 import { agentImagePath, agentImageUrl, copyAgentImage, parseAgentImagePath, useAgentImages } from "../lib/agentimages";
 
 const ZOOMS = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16];
@@ -161,6 +162,31 @@ export function MediaPane({ pane, focused, multi }: { pane: Pane; focused: boole
   };
 
   const src = useMemo(() => (agent ? agentSrc : path ? fileUrl(path, version) : ""), [agent, agentSrc, path, version]);
+  const player = useRef<HTMLDivElement>(null);
+  const playable = !missing && (kind === "video" || kind === "audio") ? kind : null;
+
+  // Video / audio: a long-lived element (see mediaplayers.ts), so leaving this workspace or tab
+  // doesn't stop it or send it back to the start. A layout effect: the element must be parked
+  // in the same task the view is removed in, or the browser pauses it.
+  useLayoutEffect(() => {
+    const box = player.current;
+    if (!playable || !box || !src) return;
+    const el = mountPlayer(pane.id, playable, src, box);
+    const meta = () => {
+      if (el instanceof HTMLVideoElement && el.videoWidth) setDims({ w: el.videoWidth, h: el.videoHeight });
+    };
+    meta();
+    el.addEventListener("loadedmetadata", meta);
+    return () => {
+      el.removeEventListener("loadedmetadata", meta);
+      parkPlayer(pane.id, box);
+    };
+  }, [pane.id, playable, src]);
+
+  // Now showing an image (or nothing): let the old player go.
+  useEffect(() => {
+    if (!playable) disposePlayer(pane.id);
+  }, [pane.id, playable]);
   const name = agent ? (agentMeta ? (agentMeta.source === "pasted" ? agentMeta.label : `From ${agentMeta.label}`) : "Claude image") : basename(path);
   const shownSize = agent ? (agentMeta?.size ?? null) : size;
   const pct = zoom === "fit" ? `Fit ${dims ? Math.round(fitScale() * 100) : 100}%` : `${Math.round(zoom * 100)}%`;
@@ -251,11 +277,11 @@ export function MediaPane({ pane, focused, multi }: { pane: Pane; focused: boole
             onLoad={(e) => setDims({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
           />
         ) : kind === "video" ? (
-          <video key={path} src={src} controls autoPlay={false} onLoadedMetadata={(e) => setDims({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })} />
+          <div ref={player} className="media-player video" />
         ) : kind === "audio" ? (
           <div className="media-audio">
             <div className="media-audio-name">♪ {name}</div>
-            <audio key={path} src={src} controls />
+            <div ref={player} className="media-player audio" />
           </div>
         ) : (
           <div className="media-missing">Can't show this kind of file.</div>
