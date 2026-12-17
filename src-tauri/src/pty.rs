@@ -114,6 +114,8 @@ pub struct Sink {
     /// Reattaching to a host session: its replayed output must not re-fire notifications.
     pub replaying: AtomicBool,
     raw: Mutex<Option<std::fs::File>>,
+    /// Asciicast recording in progress (`hivetty record`, "Start Recording").
+    recording: Mutex<Option<crate::recording::Recorder>>,
 }
 
 impl Sink {
@@ -131,6 +133,7 @@ impl Sink {
             cpr_reply,
             replaying: AtomicBool::new(false),
             raw: Mutex::new(raw),
+            recording: Mutex::new(None),
         })
     }
 
@@ -141,6 +144,11 @@ impl Sink {
     pub fn ingest(self: &Arc<Self>, chunk: &[u8]) {
         if let Some(f) = self.raw.lock().as_mut() {
             let _ = f.write_all(chunk);
+        }
+        if !self.replaying.load(Ordering::Relaxed) {
+            if let Some(r) = self.recording.lock().as_mut() {
+                r.output(chunk);
+            }
         }
         let mut evs = self.tap.lock().feed(chunk);
         let cursor = {
@@ -387,8 +395,48 @@ impl PtyManager {
                 }
                 Backend::Host(h) => h.resize(pane, cols, rows),
             }
-            s.sink.screen.lock().screen_mut().set_size(rows, cols);
+            let mut screen = s.sink.screen.lock();
+            if screen.screen().size() != (rows, cols) {
+                screen.screen_mut().set_size(rows, cols);
+                if let Some(r) = s.sink.recording.lock().as_mut() {
+                    r.resize(cols, rows);
+                }
+            }
         }
+    }
+
+    /// Start recording a pane's output to an asciicast file. Returns the file.
+    pub fn record_start(&self, pane: PaneId, path: &std::path::Path, title: Option<&str>) -> anyhow::Result<std::path::PathBuf> {
+        let s = self.get(pane).ok_or_else(|| anyhow::anyhow!("that pane isn't a running terminal"))?;
+        // (screen before recording: resize() locks them in that order)
+        let (size, screen) = {
+            let sc = s.sink.screen.lock();
+            (sc.screen().size(), sc.screen().contents_formatted())
+        };
+        let mut rec = s.sink.recording.lock();
+        if let Some(r) = rec.as_ref() {
+            anyhow::bail!("already recording to {}", r.path().display());
+        }
+        let (rows, cols) = size;
+        let mut r = crate::recording::Recorder::start(path, cols, rows, title)?;
+        // start from what's on screen now, so the recording doesn't open on a blank terminal
+        r.output(b"\x1b[H\x1b[2J");
+        r.output(&screen);
+        *rec = Some(r);
+        Ok(path.to_path_buf())
+    }
+
+    /// Stop recording a pane. Returns the finished file, if it was recording.
+    pub fn record_stop(&self, pane: PaneId) -> Option<std::path::PathBuf> {
+        let s = self.get(pane)?;
+        let r = s.sink.recording.lock().take()?;
+        Some(r.finish())
+    }
+
+    /// Panes being recorded, with their files.
+    pub fn recordings(&self) -> Vec<(PaneId, std::path::PathBuf)> {
+        let sessions: Vec<_> = self.sessions.lock().iter().map(|(k, s)| (*k, s.clone())).collect();
+        sessions.into_iter().filter_map(|(k, s)| s.sink.recording.lock().as_ref().map(|r| (k, r.path().to_path_buf()))).collect()
     }
 
     pub fn kill(&self, pane: PaneId) {

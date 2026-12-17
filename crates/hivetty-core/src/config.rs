@@ -47,6 +47,10 @@ pub struct Config {
     pub editor: Option<EditorConfig>,
     /// Commands shown in the command palette for every project.
     pub commands: Vec<CustomCommand>,
+    /// Saved prompts and task templates, inserted into the focused terminal from the command
+    /// palette or the prompt picker (Ctrl+Alt+P). Projects can add their own in hivetty.json.
+    pub prompts: Vec<Prompt>,
+    pub window: WindowConfig,
     pub updates: UpdatesConfig,
     /// Extra Claude Code and Codex logins. Each workspace can pick one (sidebar → right-click);
     /// new terminals there get CLAUDE_CONFIG_DIR / CODEX_HOME pointing at that account's folder.
@@ -70,6 +74,8 @@ impl Default for Config {
             session: SessionConfig::default(),
             editor: None,
             commands: Vec::new(),
+            prompts: Vec::new(),
+            window: WindowConfig::default(),
             updates: UpdatesConfig::default(),
             accounts: AccountsConfig::default(),
         }
@@ -260,11 +266,30 @@ pub struct TerminalConfig {
     pub wsl_shell_integration: bool,
     /// Expose terminal output to screen readers (Narrator, NVDA, JAWS). Costs some speed.
     pub screen_reader: bool,
+    /// Show images that programs print with Sixel or the iTerm2 inline image protocol
+    /// (e.g. `chafa -f sixel`, `wezterm imgcat`, `imgcat`).
+    pub inline_images: bool,
+    /// Use the ConPTY that ships with Hivetty (conpty.dll + OpenConsole.exe, from Windows
+    /// Terminal) instead of the one built into Windows: much faster for programs that print a
+    /// lot, and it passes Sixel images through. Takes effect for terminals started after a restart.
+    pub bundled_conpty: bool,
 }
 
 impl Default for TerminalConfig {
     fn default() -> Self {
-        TerminalConfig { scrollback: 20000, copy_on_select: false, confirm_multiline_paste: true, bell: BellMode::Attention, attention_sound: true, tmux_shim: true, agent_hooks: true, wsl_shell_integration: true, screen_reader: false }
+        TerminalConfig {
+            scrollback: 20000,
+            copy_on_select: false,
+            confirm_multiline_paste: true,
+            bell: BellMode::Attention,
+            attention_sound: true,
+            tmux_shim: true,
+            agent_hooks: true,
+            wsl_shell_integration: true,
+            screen_reader: false,
+            inline_images: true,
+            bundled_conpty: true,
+        }
     }
 }
 
@@ -359,6 +384,38 @@ pub struct CustomCommand {
     pub keybinding: Option<String>,
 }
 
+/// A saved prompt or task template.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Prompt {
+    /// Name shown in the prompt picker and the command palette.
+    pub name: String,
+    /// The text to insert. Placeholders: {selection} (selected terminal text), {clipboard},
+    /// {cwd}, {branch} (git branch of the workspace), {date}, and {input} or {input:Question}
+    /// (asked when the prompt is used). Multi-line text is pasted as one block.
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Press Enter after inserting it (send the prompt) instead of leaving it to edit.
+    #[serde(default)]
+    pub submit: bool,
+    /// Key chord that inserts this prompt (user config only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keybinding: Option<String>,
+}
+
+/// The Hivetty window.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct WindowConfig {
+    /// System-wide key chord that brings Hivetty to the front from any app, or hides it when
+    /// it's already in front (quake style). Example: "ctrl+`" or "win+alt+h". Unset: off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global_hotkey: Option<String>,
+    /// When the global hotkey hides Hivetty, minimize it instead of hiding it (it stays on
+    /// the taskbar).
+    pub hotkey_minimizes: bool,
+}
+
 /// A per-project `hivetty.json` (or `.hivetty.json`) checked into a repository.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -366,6 +423,8 @@ pub struct ProjectFile {
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     pub commands: Vec<CustomCommand>,
+    /// Prompts and task templates for this project.
+    pub prompts: Vec<Prompt>,
 }
 
 /// Terminal colors (#rrggbb or #rrggbbaa).
@@ -551,6 +610,11 @@ fn validate(c: &Config) -> Vec<String> {
     for cmd in &c.commands {
         if cmd.name.trim().is_empty() || cmd.command.trim().is_empty() {
             w.push("custom commands need a name and a command".into());
+        }
+    }
+    for p in &c.prompts {
+        if p.name.trim().is_empty() || p.text.is_empty() {
+            w.push("prompts need a name and a text".into());
         }
     }
     if let Some(e) = &c.editor {
@@ -888,6 +952,13 @@ mod tests {
         let (p, _) = load_project(r#"{ "commands": [ { "name": "T", "command": "cargo test" } ] }"#).unwrap();
         assert_eq!(p.commands[0].target, CommandTarget::SplitRight);
         assert!(load_project(r#"{ "commands": [ { "name": "x" } ] }"#).is_err());
+        let (p, w) = load_project(r#"{ "prompts": [ { "name": "Review", "text": "Review {selection}", "submit": true } ] }"#).unwrap();
+        assert!(w.is_empty());
+        assert!(p.prompts[0].submit);
+        let l = load_config(r#"{ "prompts": [ { "name": "Fix", "text": "fix it" } ], "window": { "global_hotkey": "ctrl+`" } }"#);
+        assert!(l.error.is_none() && l.warnings.is_empty(), "{:?}", l);
+        assert!(!l.config.prompts[0].submit);
+        assert_eq!(l.config.window.global_hotkey.as_deref(), Some("ctrl+`"));
     }
 
     #[test]

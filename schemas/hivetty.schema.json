@@ -55,7 +55,9 @@
         "tmux_shim": true,
         "agent_hooks": true,
         "wsl_shell_integration": true,
-        "screen_reader": false
+        "screen_reader": false,
+        "inline_images": true,
+        "bundled_conpty": true
       }
     },
     "default_profile": {
@@ -120,6 +122,20 @@
         "$ref": "#/$defs/CustomCommand"
       },
       "default": []
+    },
+    "prompts": {
+      "description": "Saved prompts and task templates, inserted into the focused terminal from the command\npalette or the prompt picker (Ctrl+Alt+P). Projects can add their own in hivetty.json.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Prompt"
+      },
+      "default": []
+    },
+    "window": {
+      "$ref": "#/$defs/WindowConfig",
+      "default": {
+        "hotkey_minimizes": false
+      }
     },
     "updates": {
       "$ref": "#/$defs/UpdatesConfig",
@@ -328,6 +344,16 @@
           "description": "Expose terminal output to screen readers (Narrator, NVDA, JAWS). Costs some speed.",
           "type": "boolean",
           "default": false
+        },
+        "inline_images": {
+          "description": "Show images that programs print with Sixel or the iTerm2 inline image protocol\n(e.g. `chafa -f sixel`, `wezterm imgcat`, `imgcat`).",
+          "type": "boolean",
+          "default": true
+        },
+        "bundled_conpty": {
+          "description": "Use the ConPTY that ships with Hivetty (conpty.dll + OpenConsole.exe, from Windows\nTerminal) instead of the one built into Windows: much faster for programs that print a\nlot, and it passes Sixel images through. Takes effect for terminals started after a restart.",
+          "type": "boolean",
+          "default": true
         }
       }
     },
@@ -516,6 +542,60 @@
           "const": "current"
         }
       ]
+    },
+    "Prompt": {
+      "description": "A saved prompt or task template.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name shown in the prompt picker and the command palette.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The text to insert. Placeholders: {selection} (selected terminal text), {clipboard},\n{cwd}, {branch} (git branch of the workspace), {date}, and {input} or {input:Question}\n(asked when the prompt is used). Multi-line text is pasted as one block.",
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "submit": {
+          "description": "Press Enter after inserting it (send the prompt) instead of leaving it to edit.",
+          "type": "boolean",
+          "default": false
+        },
+        "keybinding": {
+          "description": "Key chord that inserts this prompt (user config only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ]
+    },
+    "WindowConfig": {
+      "description": "The Hivetty window.",
+      "type": "object",
+      "properties": {
+        "global_hotkey": {
+          "description": "System-wide key chord that brings Hivetty to the front from any app, or hides it when\nit's already in front (quake style). Example: \"ctrl+`\" or \"win+alt+h\". Unset: off.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hotkey_minimizes": {
+          "description": "When the global hotkey hides Hivetty, minimize it instead of hiding it (it stays on\nthe taskbar).",
+          "type": "boolean",
+          "default": false
+        }
+      }
     },
     "UpdatesConfig": {
       "type": "object",

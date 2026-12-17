@@ -28,6 +28,8 @@ mod tmux;
 mod updater;
 mod usage;
 mod worktree;
+mod hotkey;
+mod recording;
 
 use app::AppState;
 use tauri::Manager;
@@ -35,12 +37,14 @@ use tauri::Manager;
 pub fn run() {
     perf::mark("process start → run()");
     let state = AppState::new();
+    bundled::init_conpty(state.config.lock().config.terminal.bundled_conpty);
     perf::mark("profiles detected, config loaded");
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(hotkey::plugin())
         // Window size/position/maximized across launches; positions on monitors that are no
         // longer connected are ignored. The window starts hidden and is shown by the UI.
         .plugin(
@@ -59,6 +63,10 @@ pub fn run() {
             rpc::start(handle.clone());
             metadata::start(handle.clone());
             config::watch(handle.clone());
+            if let Some(w) = hotkey::apply(&handle) {
+                eprintln!("hivetty: {w}");
+                handle.state::<AppState>().config.lock().warnings.push(w);
+            }
             updater::start(handle.clone());
             agent_hooks::ensure(&handle);
             accounts::ensure_hooks(&handle);
@@ -174,6 +182,12 @@ pub fn run() {
             commands::find_cancel,
             commands::open_file_at,
             commands::project_commands,
+            commands::record_start,
+            commands::record_stop,
+            commands::record_list,
+            commands::record_read,
+            commands::record_dir,
+            commands::record_pick,
             commands::run_command,
             commands::browser_profiles,
             commands::browser_import,

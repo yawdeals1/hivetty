@@ -16,6 +16,14 @@
         "$ref": "#/$defs/CustomCommand"
       },
       "default": []
+    },
+    "prompts": {
+      "description": "Prompts and task templates for this project.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Prompt"
+      },
+      "default": []
     }
   },
   "$defs": {
@@ -84,6 +92,42 @@
           "type": "string",
           "const": "current"
         }
+      ]
+    },
+    "Prompt": {
+      "description": "A saved prompt or task template.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name shown in the prompt picker and the command palette.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The text to insert. Placeholders: {selection} (selected terminal text), {clipboard},\n{cwd}, {branch} (git branch of the workspace), {date}, and {input} or {input:Question}\n(asked when the prompt is used). Multi-line text is pasted as one block.",
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "submit": {
+          "description": "Press Enter after inserting it (send the prompt) instead of leaving it to edit.",
+          "type": "boolean",
+          "default": false
+        },
+        "keybinding": {
+          "description": "Key chord that inserts this prompt (user config only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "text"
       ]
     }
   }

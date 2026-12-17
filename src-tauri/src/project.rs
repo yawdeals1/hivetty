@@ -31,9 +31,28 @@ pub struct Resolved {
     pub source: Option<String>,
 }
 
+/// A saved prompt with where it came from.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ResolvedPrompt {
+    pub name: String,
+    pub text: String,
+    pub description: Option<String>,
+    pub submit: bool,
+    pub keybinding: Option<String>,
+    /// Project file it came from; None for the user config.
+    pub source: Option<String>,
+}
+
+fn resolve_prompt(p: cfg::Prompt, source: Option<String>) -> ResolvedPrompt {
+    // as with commands, a cloned repo can't bind keys
+    let keybinding = if source.is_none() { p.keybinding } else { None };
+    ResolvedPrompt { name: p.name, text: p.text, description: p.description, submit: p.submit, keybinding, source }
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Listing {
     pub commands: Vec<Resolved>,
+    pub prompts: Vec<ResolvedPrompt>,
     pub warnings: Vec<String>,
 }
 
@@ -70,8 +89,16 @@ fn resolve(c: cfg::CustomCommand, base: Option<&Path>, source: Option<String>) -
 pub fn list_for(app: &AppHandle, cwd: Option<&str>) -> Listing {
     let st = app.state::<AppState>();
     let mut l = Listing::default();
-    for c in st.config.lock().config.commands.clone() {
-        l.commands.push(resolve(c, None, None));
+    {
+        let cfg = st.config.lock();
+        for c in cfg.config.commands.clone() {
+            l.commands.push(resolve(c, None, None));
+        }
+        for p in cfg.config.prompts.clone() {
+            if !p.name.trim().is_empty() && !p.text.is_empty() {
+                l.prompts.push(resolve_prompt(p, None));
+            }
+        }
     }
     let Some(cwd) = cwd.map(PathBuf::from).filter(|p| p.is_dir()) else { return l };
     for f in project_files(&cwd) {
@@ -84,6 +111,11 @@ pub fn list_for(app: &AppHandle, cwd: Option<&str>) -> Listing {
                         continue;
                     }
                     l.commands.push(resolve(c, f.parent(), Some(src.clone())));
+                }
+                for p in p.prompts {
+                    if !p.name.trim().is_empty() && !p.text.is_empty() {
+                        l.prompts.push(resolve_prompt(p, Some(src.clone())));
+                    }
                 }
             }
             Err(e) => l.warnings.push(format!("{src}: {e}")),

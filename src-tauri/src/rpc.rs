@@ -307,6 +307,26 @@ pub fn dispatch(app: &AppHandle, method: &str, params: Value) -> RpcResult {
 
         "usage" => Ok(serde_json::to_value(crate::usage::summary(app)).unwrap_or_default()),
 
+        "record.start" => {
+            #[derive(Deserialize, Default)]
+            #[serde(default)]
+            struct P {
+                pane: Option<PaneId>,
+                out: Option<String>,
+            }
+            let a: P = p(params)?;
+            let pane = resolve_pane(&st, a.pane)?;
+            let (pane, path) = crate::recording::start(app, Some(pane), a.out).map_err(bad)?;
+            Ok(json!({ "pane": pane, "path": path.display().to_string() }))
+        }
+        "record.stop" => {
+            let a: Target = p(params)?;
+            let pane = resolve_pane(&st, a.pane)?;
+            let path = crate::recording::stop(app, Some(pane)).map_err(bad)?;
+            Ok(json!({ "pane": pane, "path": path.display().to_string() }))
+        }
+        "record.list" => Ok(serde_json::to_value(crate::recording::list(app)).unwrap_or_default()),
+
         "workspace.new" => {
             #[derive(Deserialize, Default)]
             #[serde(default)]

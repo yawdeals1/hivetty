@@ -83,6 +83,9 @@ foreach ($exe in 'hivetty.exe', 'tmux.exe', 'hivetty-host.exe') {
     if ($LASTEXITCODE -ne 0) { throw "signing $exe failed" }
 }
 
+# Microsoft's ConPTY (conpty.dll + OpenConsole.exe, already Microsoft-signed), next to the app in conpty\
+& (Join-Path $PSScriptRoot 'fetch-conpty.ps1') -Dest (Join-Path $stage 'conpty')
+
 # 2. Release-only Tauri config, merged over tauri.conf.json.
 # Structured form: Tauri runs it without a shell, so no quoting (it would pass quotes literally).
 $signCmd = [ordered]@{ cmd = 'powershell'; args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $sign, '%1') }
@@ -96,6 +99,8 @@ $release = [ordered]@{
             'binaries/hivetty.exe'      = 'bin/hivetty.exe'
             'binaries/tmux.exe'         = 'tmux.exe'
             'binaries/hivetty-host.exe' = 'hivetty-host.exe'
+            'binaries/conpty/conpty.dll' = 'conpty/conpty.dll'
+            'binaries/conpty/OpenConsole.exe' = 'conpty/OpenConsole.exe'
         }
         windows                = @{ signCommand = $signCmd }
     }

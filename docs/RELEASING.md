@@ -57,6 +57,13 @@ tag to rebuild it).
   update. It puts `bin\` (only `hivetty.exe`) on the machine PATH; uninstall stops the session
   host, removes the PATH entry and `%LOCALAPPDATA%\Hivetty\runtime`. Settings and sessions in
   `%APPDATA%\Hivetty` are kept. Hooks: `src-tauri/windows/installer-hooks.nsh`.
+- Both ship Microsoft's ConPTY (`conpty\conpty.dll` + `conpty\OpenConsole.exe`, from the
+  Microsoft.Windows.Console.ConPTY NuGet package; `scripts/fetch-conpty.ps1` pins its version and
+  SHA-256 and checks the Microsoft signature). At startup Hivetty copies them to
+  `%LOCALAPPDATA%\Hivetty\runtime\conpty-<version>` and runs them from there, so OpenConsole
+  processes never lock the install folder during an update. `terminal.bundled_conpty: false`
+  falls back to Windows' own ConPTY. For a debug build, run
+  `scripts\fetch-conpty.ps1 -Dest target\debug\conpty`.
 - **MSI**: the same, per-machine (`src-tauri/windows/path-fragment.wxs`).
 - In-app updates start the NSIS installer elevated with `/P /UPDATE /R /WAITPID=<pid>`; if the
   UAC prompt is declined, Hivetty keeps running. The installer waits for the old process to end,

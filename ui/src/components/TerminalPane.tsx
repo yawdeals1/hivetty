@@ -4,12 +4,14 @@ import { api } from "../lib/api";
 import { fitTerminal, focusTerminal, mountTerminal } from "../lib/terminals";
 import { useStore } from "../state/store";
 import { AgentImageTray } from "./AgentImageTray";
+import { toggleRecording } from "../lib/actions";
 
 export function TerminalPane({ pane, focused, multi }: { pane: Pane; focused: boolean; multi: boolean }) {
   const slot = useRef<HTMLDivElement>(null);
   const flash = useStore((s) => s.flashPane === pane.id);
   const overlay = useStore((s) => s.overlay);
   const status = useStore((s) => s.paneStatus[pane.id]);
+  const recording = useStore((s) => s.recordings[pane.id]);
 
   useLayoutEffect(() => {
     if (!slot.current) return;
@@ -36,6 +38,11 @@ export function TerminalPane({ pane, focused, multi }: { pane: Pane; focused: bo
     >
       <div ref={slot} className="xterm-slot" />
       <AgentImageTray pane={pane} />
+      {recording && (
+        <button className="rec-badge" title={`Recording to ${recording}. Click to stop.`} onClick={() => void toggleRecording(pane.id)}>
+          <span className="rec-dot" /> REC
+        </button>
+      )}
       {status && (
         <div className={`pane-status ${status.kind}`} role="status">
           {status.kind === "busy" && <span className="spinner" />}

@@ -80,6 +80,12 @@ export const defaultBindings: Record<string, string> = {
   "ctrl+shift+g": "diff.open",
   "ctrl+shift+m": "broadcast.toggle",
   "ctrl+alt+shift+n": "agents.newWorkspace",
+  "ctrl+alt+p": "prompts.open",
+  "ctrl+alt+f": "searchAll.open",
+  "ctrl+shift+j": "history.open",
+  "ctrl+shift+arrowup": "history.prev",
+  "ctrl+shift+arrowdown": "history.next",
+  "ctrl+alt+shift+r": "record.toggle",
   "ctrl+=": "font.increase",
   "ctrl+-": "font.decrease",
   "ctrl+0": "font.reset",
@@ -141,7 +147,7 @@ export function prettyChord(c: string): string {
   return c
     .split("+")
     .map((t) =>
-      ({ ctrl: "Ctrl", alt: "Alt", shift: "Shift", meta: "Win", arrowleft: "←", arrowright: "→", arrowup: "↑", arrowdown: "↓", pagedown: "PgDn", pageup: "PgUp", tab: "Tab", space: "Space", escape: "Esc", enter: "Enter" })[t] ??
+      ({ ctrl: "Ctrl", alt: "Alt", shift: "Shift", meta: "Win", win: "Win", arrowleft: "←", arrowright: "→", arrowup: "↑", arrowdown: "↓", pagedown: "PgDn", pageup: "PgUp", tab: "Tab", space: "Space", escape: "Esc", enter: "Enter" })[t] ??
       t.toUpperCase(),
     )
     .join("+");

@@ -173,6 +173,9 @@ pub fn apply(app: &AppHandle, loaded: Loaded) {
             *cur = loaded;
         }
     }
+    if let Some(w) = crate::hotkey::apply(app) {
+        st.config.lock().warnings.push(w);
+    }
     let c = st.config.lock().config.clone();
     let (profiles, default) = build_profiles(&st.detected_profiles, &c);
     *st.profiles.lock() = profiles;

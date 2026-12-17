@@ -6,7 +6,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "./lib/api";
 import { activeWorkspace, focusedPane, panesOf, useStore } from "./state/store";
 import { actionFor, currentBindings, setBindings } from "./lib/keymap";
-import { commandActionId, refreshCommands, runAction } from "./lib/actions";
+import { commandActionId, refreshCommands, refreshRecordings, runAction } from "./lib/actions";
+import { promptActionId } from "./lib/prompts";
 import { disposeMissingPlayers } from "./lib/mediaplayers";
 import { applySettings, disposeMissing, flushScrollback, pickTheme, refitAll, settingsFromConfig } from "./lib/terminals";
 import { Sidebar } from "./components/Sidebar";
@@ -26,6 +27,12 @@ const FindInFiles = lazy(() => import("./components/FindInFiles").then((m) => ({
 const AgentBoard = lazy(() => import("./components/AgentBoard").then((m) => ({ default: m.AgentBoard })));
 const NewAgentDialog = lazy(() => import("./components/AgentDialogs").then((m) => ({ default: m.NewAgentDialog })));
 const RemoveWorktreeDialog = lazy(() => import("./components/AgentDialogs").then((m) => ({ default: m.RemoveWorktreeDialog })));
+const PromptPicker = lazy(() => import("./components/Tools").then((m) => ({ default: m.PromptPicker })));
+const PromptInputDialog = lazy(() => import("./components/Tools").then((m) => ({ default: m.PromptInputDialog })));
+const SavePromptDialog = lazy(() => import("./components/Tools").then((m) => ({ default: m.SavePromptDialog })));
+const SearchAllPanes = lazy(() => import("./components/Tools").then((m) => ({ default: m.SearchAllPanes })));
+const HistoryPanel = lazy(() => import("./components/Tools").then((m) => ({ default: m.HistoryPanel })));
+const ReplayViewer = lazy(() => import("./components/Tools").then((m) => ({ default: m.ReplayViewer })));
 
 const USAGE_POLL_MS = 15_000;
 function pollUsage() {
@@ -66,6 +73,7 @@ function applyConfig(cs: ConfigState) {
   applySettings(settingsFromConfig(cs.config, cs.builtin_themes));
   const extra: Record<string, string> = {};
   for (const c of cs.config.commands) if (c.keybinding) extra[c.keybinding] = commandActionId({ ...c, source: null });
+  for (const p of cs.config.prompts ?? []) if (p.keybinding) extra[p.keybinding] = promptActionId({ ...p, source: null });
   setBindings(cs.config.keybindings, extra);
   // Browser panes intercept these natively (a focused webview never lets keys reach this UI).
   void api.setAppShortcuts(Object.keys(currentBindings()));
@@ -113,6 +121,11 @@ export default function App() {
       listen<{ pane: Id; on: boolean }>("browser-fullscreen", (e) => pageFullscreen(e.payload.pane, e.payload.on)),
       // `hivetty open <folder>` opened a workspace on a folder: show it.
       listen("show-files", () => useStore.getState().set({ filesOpen: true })),
+      listen<{ pane: Id; path: string }[]>("recordings", (e) =>
+        useStore.getState().set({ recordings: Object.fromEntries(e.payload.map((r) => [r.pane, r.path])) }),
+      ),
+      // `hivetty open <file>.cast`
+      listen<string>("replay", (e) => useStore.getState().set({ overlay: "replay", replayPath: e.payload })),
       listen<UpdateStatus>("update-status", (e) => useStore.getState().set({ update: e.payload })),
       listen<{ pane: Id } & PaneStatus>("pane-status", (e) => showPaneStatus(e.payload.pane, { text: e.payload.text, kind: e.payload.kind })),
       // Files dropped on a terminal: paste their paths (ssh panes upload them first).
@@ -133,6 +146,7 @@ export default function App() {
         await api.sessionFlushed();
       }),
     ];
+    void refreshRecordings();
     const timer = setInterval(() => void flushScrollback(), SCROLLBACK_FLUSH_MS);
     const usageTimer = setInterval(pollUsage, USAGE_POLL_MS);
     setTimeout(pollUsage, 6000);
@@ -229,6 +243,11 @@ export default function App() {
             </div>
           )}
           {overlay === "find" && <FindBar />}
+          {overlay === "history" && (
+            <Suspense fallback={null}>
+              <HistoryPanel />
+            </Suspense>
+          )}
         </div>
         {broadcastOpen && <BroadcastBar />}
       </main>
@@ -241,6 +260,11 @@ export default function App() {
         {overlay === "board" && <AgentBoard />}
         {overlay === "newAgent" && <NewAgentDialog />}
         {overlay === "removeWorktree" && <RemoveWorktreeDialog />}
+        {overlay === "prompts" && <PromptPicker />}
+        {overlay === "promptInput" && <PromptInputDialog />}
+        {overlay === "savePrompt" && <SavePromptDialog />}
+        {overlay === "searchAll" && <SearchAllPanes />}
+        {overlay === "replay" && <ReplayViewer />}
       </Suspense>
       <Announcer />
     </div>

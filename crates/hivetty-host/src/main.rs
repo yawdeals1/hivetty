@@ -81,6 +81,9 @@ fn main() {
             _ => {}
         }
     }
+    // the ConPTY shipped next to this copy of the host (see hivetty_core::conpty)
+    let here = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf()));
+    hivetty_core::conpty::use_bundled(here.as_deref().and_then(hivetty_core::conpty::bundled_dir).as_deref());
     let pipe = pipe.unwrap_or_else(|| hostproto::host_pipe_name(&std::env::var("USERNAME").unwrap_or_else(|_| "user".into())));
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
     rt.block_on(serve(pipe, idle));

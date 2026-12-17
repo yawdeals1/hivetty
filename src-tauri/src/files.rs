@@ -309,6 +309,13 @@ pub fn open_any(app: &AppHandle, path: &str, near: Option<PaneId>) -> anyhow::Re
     if !p.is_file() {
         anyhow::bail!("{full} doesn't exist");
     }
+    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cast")) {
+        // a terminal recording: the replay viewer
+        use tauri::Emitter;
+        let _ = app.emit("replay", &full);
+        crate::app::show_window_now(app);
+        return Ok(serde_json::json!({ "opened": "replay", "path": full }));
+    }
     if media_kind(&full).is_some() {
         let pane = open_media(app, &full, near)?;
         return Ok(serde_json::json!({ "opened": "media", "pane": pane, "path": full }));

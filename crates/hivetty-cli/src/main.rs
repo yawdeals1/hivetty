@@ -67,6 +67,25 @@ impl From<HookAgent> for hivetty_core::hooks::Agent {
 }
 
 #[derive(Subcommand)]
+enum RecordAction {
+    /// Start recording (default: this pane, to Documents\Hivetty\recordings)
+    Start {
+        #[arg(long, env = ENV_PANE)]
+        pane: Option<String>,
+        /// Output file (.cast); relative paths go in the recordings folder
+        #[arg(short, long)]
+        out: Option<String>,
+    },
+    /// Stop recording and print the file
+    Stop {
+        #[arg(long, env = ENV_PANE)]
+        pane: Option<String>,
+    },
+    /// List panes being recorded
+    List,
+}
+
+#[derive(Subcommand)]
 enum Cmd {
     /// Send a notification to a pane (defaults to the pane this runs in)
     Notify {
@@ -217,6 +236,12 @@ enum Cmd {
         path: String,
         #[arg(long, env = ENV_PANE)]
         pane: Option<String>,
+    },
+    /// Record a pane's output to an asciicast (.cast) file you can replay in Hivetty or share
+    /// (asciinema play, asciinema.org). Keyboard input is never recorded.
+    Record {
+        #[command(subcommand)]
+        action: RecordAction,
     },
     /// Upload files to an ssh pane's remote directory (like dropping them on it)
     Upload {
@@ -537,6 +562,24 @@ fn run(cli: Cli) -> Result<()> {
                     let v = c.call("workspace.rename", json!({ "workspace": workspace, "name": name, "description": description }))?;
                     print(j, &v, |_| {});
                 }
+                Cmd::Record { action } => match action {
+                    RecordAction::Start { pane, out } => {
+                        let v = c.call("record.start", json!({ "pane": pane, "out": out }))?;
+                        print(j, &v, |v| println!("Recording to {}", v["path"].as_str().unwrap_or_default()));
+                    }
+                    RecordAction::Stop { pane } => {
+                        let v = c.call("record.stop", json!({ "pane": pane }))?;
+                        print(j, &v, |v| println!("{}", v["path"].as_str().unwrap_or_default()));
+                    }
+                    RecordAction::List => {
+                        let v = c.call("record.list", json!({}))?;
+                        print(j, &v, |v| {
+                            for r in v.as_array().into_iter().flatten() {
+                                println!("{}  {}", r["pane"].as_str().unwrap_or_default(), r["path"].as_str().unwrap_or_default());
+                            }
+                        });
+                    }
+                },
                 Cmd::Jump => {
                     let v = c.call("notifications.jump", json!({}))?;
                     print(j, &v, |v| if v["pane"].is_null() { println!("No unread notifications") });

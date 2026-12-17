@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Loc, RepoDiff, UsageSummary, WorktreeState, WorktreeSuggestion } from "../types";
-import type { Account, AccountStatus, AgentImage, AccountTool, BrowserProfile, FsEntry, FsStat, ConfigState, CustomCommand, Dir, FindMessage, FindOpts, HostStatus, Id, ImportReport, Info, Model, Theme, UpdateStatus } from "../types";
+import type { Account, AccountStatus, AgentImage, AccountTool, BrowserProfile, FsEntry, FsStat, ConfigState, CustomCommand, Dir, FindMessage, FindOpts, Prompt, HostStatus, Id, ImportReport, Info, Model, Theme, UpdateStatus } from "../types";
 
 export const api = {
   getState: () => invoke<Model>("get_state"),
@@ -66,7 +66,13 @@ export const api = {
   },
   findCancel: () => invoke("find_cancel"),
   openFileAt: (path: string, line?: number, col?: number, near?: Id) => invoke("open_file_at", { path, line, col, near }),
-  projectCommands: (pane?: Id) => invoke<{ commands: CustomCommand[]; warnings: string[] }>("project_commands", { pane }),
+  projectCommands: (pane?: Id) => invoke<{ commands: CustomCommand[]; prompts: Prompt[]; warnings: string[] }>("project_commands", { pane }),
+  recordStart: (pane?: Id, path?: string) => invoke<string>("record_start", { pane, path }),
+  recordStop: (pane?: Id) => invoke<string>("record_stop", { pane }),
+  recordList: () => invoke<{ pane: Id; path: string }[]>("record_list"),
+  recordRead: (path: string) => invoke<string>("record_read", { path }),
+  recordDir: () => invoke<string>("record_dir"),
+  recordPick: () => invoke<string | null>("record_pick"),
   runCommand: (command: CustomCommand, pane?: Id) => invoke<Id>("run_command", { command, pane }),
   browserProfiles: () => invoke<BrowserProfile[]>("browser_profiles"),
   browserImport: (pane: Id, profile: string, opts: { cookies?: boolean; history?: boolean; domains?: string[] } = {}) =>

@@ -10,6 +10,7 @@ describe("media links", () => {
     expect(find('"assets/logo.svg",')).toEqual(["assets/logo.svg"]);
     expect(find("open /c/Users/me/a.webp now")).toEqual(["/c/Users/me/a.webp"]);
     expect(find("see shot.PNG")).toEqual(["shot.PNG"]);
+    expect(find(String.raw`Recording saved: C:\Users\me\Documents\Hivetty\recordings\ws-20261217-101500.cast`)).toEqual([String.raw`C:\Users\me\Documents\Hivetty\recordings\ws-20261217-101500.cast`]);
   });
 
   it("ignores non-media and urls", () => {

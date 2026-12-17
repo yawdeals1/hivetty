@@ -81,6 +81,7 @@ export async function openFolder() {
 /** Open a file from the explorer or a terminal link: media in the app, the rest in the editor. */
 export function openFile(path: string) {
   const near = focusedPane(useStore.getState().model)?.id;
+  if (/\.cast$/i.test(path)) return useStore.getState().set({ overlay: "replay", replayPath: path });
   if (mediaKind(path)) return api.mediaOpen(path, near).catch((e) => window.alert(String(e)));
   return api.openFileAt(path, 1, 1, near).catch((e) => window.alert(String(e)));
 }

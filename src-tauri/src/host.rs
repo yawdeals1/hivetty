@@ -46,6 +46,7 @@ pub fn host_exe() -> Option<std::path::PathBuf> {
     }
     let sub = format!("host-{}", env!("CARGO_PKG_VERSION"));
     let exe = crate::bundled::installed_copy("hivetty-host.exe", &sub)?;
+    crate::bundled::copy_conpty(&sub);
     crate::bundled::prune_versions("host-", &sub);
     Some(exe)
 }

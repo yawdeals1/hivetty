@@ -1,6 +1,8 @@
 import { api } from "./api";
 import { activeSurface, activeWorkspace, focusedPane, useStore } from "../state/store";
-import { clearScrollback, setFontSize } from "./terminals";
+import { clearScrollback, setFontSize, terminalEntry } from "./terminals";
+import { adjacentCommand, commandsOf, outputText, revealCommand } from "./marks";
+import { insertPrompt, promptActionId } from "./prompts";
 import { toggleBrowserFullscreen } from "./fullscreen";
 import { openFolder } from "./files";
 import type { CustomCommand, Dir } from "../types";
@@ -63,7 +65,7 @@ export async function refreshCommands() {
   const pane = focusedPane(st().model)?.id;
   try {
     const l = await api.projectCommands(pane);
-    st().set({ commands: l.commands });
+    st().set({ commands: l.commands, prompts: l.prompts ?? [] });
   } catch {
     /* keep previous */
   }
@@ -74,6 +76,69 @@ function flash() {
   if (!p) return;
   st().set({ flashPane: p.id });
   setTimeout(() => st().set({ flashPane: null }), 600);
+}
+
+/** The focused terminal's xterm, if the focused pane is a terminal. */
+function focusedTerm() {
+  const p = focusedPane(st().model);
+  if (!p || p.kind.type !== "terminal") return undefined;
+  const e = terminalEntry(p.id);
+  return e ? { pane: p.id, term: e.term } : undefined;
+}
+
+function jumpCommand(dir: -1 | 1) {
+  const t = focusedTerm();
+  if (!t) return;
+  const c = adjacentCommand(t.term, dir);
+  if (c) revealCommand(t.term, c, false);
+  else if (dir > 0) t.term.scrollToBottom();
+}
+
+async function copyLastOutput() {
+  const t = focusedTerm();
+  if (!t) return;
+  const cmds = commandsOf(t.term);
+  const last = cmds[cmds.length - 1];
+  if (!last) return flashStatus(t.pane, "No commands yet (needs Hivetty shell integration: PowerShell, or bash in WSL)", "error");
+  await navigator.clipboard.writeText(outputText(t.term, last));
+  flashStatus(t.pane, `Copied the output of: ${last.command || "last command"}`, "done");
+}
+
+function flashStatus(pane: string, text: string, kind: "done" | "error") {
+  const cur = st().paneStatus;
+  st().set({ paneStatus: { ...cur, [pane]: { text, kind } } });
+  setTimeout(() => {
+    const next = { ...st().paneStatus };
+    if (next[pane]?.text === text) delete next[pane];
+    st().set({ paneStatus: next });
+  }, 3000);
+}
+
+export async function toggleRecording(paneId?: string) {
+  const pane = paneId ?? focusedPane(st().model)?.id;
+  if (!pane) return;
+  try {
+    if (st().recordings[pane]) {
+      const path = await api.recordStop(pane);
+      flashStatus(pane, `Recording saved: ${path}`, "done");
+    } else {
+      const path = await api.recordStart(pane);
+      flashStatus(pane, `Recording to ${path}`, "done");
+    }
+    await refreshRecordings();
+  } catch (e) {
+    flashStatus(pane, String(e), "error");
+  }
+}
+
+export async function refreshRecordings() {
+  const list = await api.recordList().catch(() => []);
+  st().set({ recordings: Object.fromEntries(list.map((r) => [r.pane, r.path])) });
+}
+
+export async function replayRecording(path?: string) {
+  const p = path ?? (await api.recordPick());
+  if (p) st().set({ overlay: "replay", replayPath: p });
 }
 
 const dirs: [Dir, string][] = [
@@ -188,6 +253,29 @@ export function buildActions(): Action[] {
         if (p) return api.agentAnswer(p, "deny");
       },
     },
+    { id: "prompts.open", title: "Insert Prompt…", detail: "saved prompts and task templates", run: () => st().set({ overlay: "prompts" }) },
+    {
+      id: "prompts.saveSelection",
+      title: "Save Selection as Prompt…",
+      run: () => {
+        const t = focusedTerm();
+        st().set({ overlay: "savePrompt", savePromptText: t?.term.getSelection() ?? "" });
+      },
+    },
+    { id: "prompts.manage", title: "Manage Prompts", detail: "Settings → Prompts", run: () => st().set({ overlay: "settings", settingsSection: "prompts" }) },
+    { id: "searchAll.open", title: "Search All Panes", detail: "scrollback of every terminal", run: () => st().set({ overlay: "searchAll" }) },
+    { id: "history.open", title: "Command History", detail: "this pane's commands: output, exit code, time", run: () => st().set({ overlay: st().overlay === "history" ? null : "history", historyPane: null }) },
+    { id: "history.prev", title: "Scroll to Previous Command", run: () => jumpCommand(-1) },
+    { id: "history.next", title: "Scroll to Next Command", run: () => jumpCommand(1) },
+    { id: "history.copyLast", title: "Copy Last Command's Output", run: () => copyLastOutput() },
+    {
+      id: "record.toggle",
+      title: st().recordings[focusedPane(st().model)?.id ?? ""] ? "Stop Recording This Pane" : "Start Recording This Pane",
+      detail: "asciicast (.cast) of the output, to share or replay",
+      run: () => toggleRecording(),
+    },
+    { id: "record.replay", title: "Replay a Recording…", detail: ".cast file", run: () => replayRecording() },
+    { id: "record.folder", title: "Open Recordings Folder", run: async () => api.openPath(await api.recordDir()) },
     { id: "terminal.clear", title: "Clear Scrollback", run: () => { const p = focusedPane(st().model); if (p) clearScrollback(p.id); } },
     { id: "font.increase", title: "Increase Font Size", run: () => font(1) },
     { id: "font.decrease", title: "Decrease Font Size", run: () => font(-1) },
@@ -203,6 +291,14 @@ export function buildActions(): Action[] {
       title: `Run: ${c.name}`,
       detail: `${c.command} · ${targetLabel[c.target] ?? c.target}`,
       run: () => runCustomCommand(c),
+    });
+  }
+  for (const p of st().prompts) {
+    list.push({
+      id: promptActionId(p),
+      title: `Prompt: ${p.name}`,
+      detail: p.description || p.text.split("\n")[0].slice(0, 80),
+      run: () => insertPrompt(p),
     });
   }
   for (const p of st().info?.profiles ?? []) {

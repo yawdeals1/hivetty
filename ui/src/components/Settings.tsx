@@ -7,9 +7,9 @@ import { closeOverlay } from "./Overlays";
 import { checkForUpdates, installUpdate } from "../lib/updates";
 import { fromTerminal, MATCH_TERMINAL, UI_THEMES, type UiTheme } from "../lib/uithemes";
 import { pickTheme } from "../lib/termutil";
-import type { AccountStatus, AccountTool, CommandTarget, Config, CustomCommand, HostStatus, Theme } from "../types";
+import type { AccountStatus, AccountTool, CommandTarget, Config, CustomCommand, HostStatus, Prompt, Theme } from "../types";
 
-export type Section = "appearance" | "terminal" | "shells" | "accounts" | "session" | "keyboard" | "commands" | "updates";
+export type Section = "appearance" | "terminal" | "shells" | "accounts" | "session" | "keyboard" | "commands" | "prompts" | "updates";
 
 const SECTIONS: [Section, string][] = [
   ["appearance", "Appearance"],
@@ -19,6 +19,7 @@ const SECTIONS: [Section, string][] = [
   ["session", "Session"],
   ["keyboard", "Keyboard"],
   ["commands", "Commands"],
+  ["prompts", "Prompts"],
   ["updates", "Updates"],
 ];
 
@@ -148,6 +149,7 @@ export function Settings() {
           {section === "session" && <SessionSection c={c} save={save} />}
           {section === "keyboard" && <Keyboard c={c} save={save} />}
           {section === "commands" && <Commands c={c} save={save} />}
+          {section === "prompts" && <PromptsSection c={c} save={save} />}
           {section === "updates" && <UpdatesSection c={c} save={save} />}
         </div>
         <button className="set-close" title="Close (Esc)" aria-label="Close settings" onClick={closeOverlay}>
@@ -375,8 +377,54 @@ function Appearance({ c, builtin, save }: { c: Config; builtin: Theme[]; save: S
   );
 }
 
+/** Records a key chord when focused (Esc cancels, Backspace clears). */
+function HotkeyField({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [rec, setRec] = useState(false);
+  return (
+    <span className="hotkey-field">
+      <button
+        className={rec ? "on" : ""}
+        onClick={() => {
+          setRec(true);
+          setSuspended(true);
+        }}
+        onBlur={() => {
+          setRec(false);
+          setSuspended(false);
+        }}
+        onKeyDown={(e) => {
+          if (!rec) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key === "Escape") {
+            setRec(false);
+            setSuspended(false);
+            return;
+          }
+          if (e.key === "Backspace" || e.key === "Delete") {
+            onCommit("");
+            setRec(false);
+            setSuspended(false);
+            return;
+          }
+          const chord = chordOf(e.nativeEvent);
+          if (!chord) return; // a modifier alone
+          const withWin = chord.replace(/\bmeta\b/, "win");
+          onCommit(withWin);
+          setRec(false);
+          setSuspended(false);
+        }}
+      >
+        {rec ? "Press keys…" : value ? prettyChord(value.toLowerCase()) : "Set hotkey"}
+      </button>
+      {value && !rec && <button onClick={() => onCommit("")}>Clear</button>}
+    </span>
+  );
+}
+
 function TerminalSection({ c, save }: { c: Config; save: Save }) {
   const t = c.terminal;
+  const info = useStore((s) => s.info);
   return (
     <section>
       <h2>Terminal</h2>
@@ -401,6 +449,15 @@ function TerminalSection({ c, save }: { c: Config; save: Save }) {
       <Row label="Screen reader support" hint="Expose terminal output to Narrator, NVDA or JAWS. Makes heavy output a little slower.">
         <Toggle checked={t.screen_reader} onChange={(v) => save(["terminal", "screen_reader"], v)} />
       </Row>
+      <Row label="Inline images" hint="Show images programs print with Sixel or the iTerm2 protocol (chafa -f sixel, wezterm imgcat, viu, timg).">
+        <Toggle checked={t.inline_images ?? true} onChange={(v) => save(["terminal", "inline_images"], v)} />
+      </Row>
+      <Row
+        label="Fast ConPTY"
+        hint={`Use the ConPTY that ships with Hivetty (from Windows Terminal) instead of Windows' own: several times faster when agents print a lot, and it passes Sixel images through. Applies after restarting Hivetty. Now using: ${info?.conpty === "bundled" ? "Hivetty's" : "Windows'"}.`}
+      >
+        <Toggle checked={t.bundled_conpty ?? true} onChange={(v) => save(["terminal", "bundled_conpty"], v)} />
+      </Row>
       <Row label="Bell" hint="What a bell (BEL) does in a pane you're not looking at.">
         <select value={t.bell} onChange={(e) => save(["terminal", "bell"], e.target.value)}>
           <option value="attention">Mark the pane</option>
@@ -412,6 +469,15 @@ function TerminalSection({ c, save }: { c: Config; save: Save }) {
         <Toggle checked={t.attention_sound} onChange={(v) => save(["terminal", "attention_sound"], v)} />
         <button onClick={() => void api.playAttentionSound()}>Preview</button>
       </Row>
+      <h2>Window</h2>
+      <Row label="Global hotkey" hint="Press it in any app to bring Hivetty to the front; press it again to hide it (quake style). E.g. Ctrl+` or Win+Alt+H. Empty: off.">
+        <HotkeyField value={c.window?.global_hotkey ?? ""} onCommit={(v) => save(["window", "global_hotkey"], v || undefined)} />
+      </Row>
+      {c.window?.global_hotkey && (
+        <Row label="Minimize instead of hide" hint="When the hotkey puts Hivetty away, keep it on the taskbar.">
+          <Toggle checked={c.window.hotkey_minimizes} onChange={(v) => save(["window", "hotkey_minimizes"], v)} />
+        </Row>
+      )}
       <h2>Opening files</h2>
       <Row label="Editor command" hint="Used by Find in Files. {file}, {line} and {col} are filled in. Leave empty for VS Code (if installed) or the default app.">
         <Field wide placeholder="nvim +{line} {file}" value={c.editor?.command ?? ""} onCommit={(v) => save(["editor"], v.trim() ? { command: v.trim(), terminal: c.editor?.terminal ?? true } : undefined)} />
@@ -831,7 +897,8 @@ const TARGETS: [CommandTarget, string][] = [
 ];
 
 function Commands({ c, save }: { c: Config; save: Save }) {
-  const project = useStore((s) => s.commands.filter((x) => x.source));
+  const allCommands = useStore((s) => s.commands);
+  const project = useMemo(() => allCommands.filter((x) => x.source), [allCommands]);
   const empty = { name: "", command: "", target: "split-right" as CommandTarget, cwd: "", keybinding: "" };
   const [draft, setDraft] = useState(empty);
   const add = () => {
@@ -904,6 +971,115 @@ function Commands({ c, save }: { c: Config; save: Save }) {
                   <div>
                     <div>{p.name}</div>
                     <div className="set-hint mono">{p.command}</div>
+                  </div>
+                </div>
+              ))}
+          </div>
+        ))
+      )}
+    </section>
+  );
+}
+
+function PromptsSection({ c, save }: { c: Config; save: Save }) {
+  const allPrompts = useStore((s) => s.prompts);
+  const project = useMemo(() => allPrompts.filter((p) => p.source), [allPrompts]);
+  const empty = { name: "", text: "", submit: false, keybinding: "" };
+  const [draft, setDraft] = useState(empty);
+  const [editing, setEditing] = useState<number | null>(null);
+  const prompts = c.prompts ?? [];
+  const add = () => {
+    if (!draft.name.trim() || !draft.text) return;
+    const p: Prompt = { name: draft.name.trim(), text: draft.text };
+    if (draft.submit) p.submit = true;
+    if (draft.keybinding.trim()) p.keybinding = normalizeChord(draft.keybinding);
+    const next = editing !== null ? prompts.map((x, i) => (i === editing ? p : x)) : [...prompts, p];
+    void save(["prompts"], next);
+    setDraft(empty);
+    setEditing(null);
+  };
+  const sources = [...new Set(project.map((p) => p.source!))];
+  return (
+    <section>
+      <h2>Your prompts</h2>
+      <div className="set-hint">
+        Saved prompts and task templates for agents (or any terminal). Insert one with Ctrl+Alt+P or from the command palette. Placeholders:{" "}
+        <code>{"{selection}"}</code> selected terminal text, <code>{"{clipboard}"}</code>, <code>{"{cwd}"}</code>, <code>{"{branch}"}</code>, <code>{"{date}"}</code>, and{" "}
+        <code>{"{input:Question}"}</code> to ask when it's used.
+      </div>
+      <div className="set-list">
+        {prompts.length === 0 && <div className="set-hint">None yet.</div>}
+        {prompts.map((p, i) => (
+          <div key={`${p.name}-${i}`} className="set-item">
+            <div>
+              <div>
+                {p.name} {p.submit && <span className="set-hint">· sends</span>}
+                {p.keybinding && <span className="kbd small">{prettyChord(normalizeChord(p.keybinding))}</span>}
+              </div>
+              <div className="set-hint mono prompt-preview">{p.text}</div>
+            </div>
+            <span>
+              <button
+                onClick={() => {
+                  setEditing(i);
+                  setDraft({ name: p.name, text: p.text, submit: !!p.submit, keybinding: p.keybinding ?? "" });
+                }}
+              >
+                Edit
+              </button>
+              <button onClick={() => save(["prompts"], prompts.filter((_, j) => j !== i))}>Remove</button>
+            </span>
+          </div>
+        ))}
+      </div>
+      <div className="set-form">
+        <input placeholder="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        <input placeholder="Shortcut, e.g. Ctrl+Alt+1" value={draft.keybinding} onChange={(e) => setDraft({ ...draft, keybinding: e.target.value })} />
+        <label className="set-check">
+          <input type="checkbox" checked={draft.submit} onChange={(e) => setDraft({ ...draft, submit: e.target.checked })} /> Send (press Enter)
+        </label>
+      </div>
+      <div className="set-form">
+        <textarea className="grow mono" rows={5} spellCheck={false} placeholder="Prompt text, e.g. Review {selection} for bugs. Focus on {input:What to check}." value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
+      </div>
+      <div className="set-form">
+        <button onClick={add} disabled={!draft.name.trim() || !draft.text}>
+          {editing !== null ? "Save changes" : "Add prompt"}
+        </button>
+        {editing !== null && (
+          <button
+            onClick={() => {
+              setEditing(null);
+              setDraft(empty);
+            }}
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+      <h2>Project prompts</h2>
+      <div className="set-hint">
+        Put prompts for a repository in its <code>hivetty.json</code> (or <code>.hivetty.json</code>), next to its commands:
+      </div>
+      <pre className="set-code">{`{
+  "prompts": [
+    { "name": "Write tests", "text": "Write tests for {selection}. Use the existing test style.", "submit": true },
+    { "name": "Fix issue", "text": "Fix issue #{input:Issue number}. Read CONTRIBUTING.md first." }
+  ]
+}`}</pre>
+      {sources.length === 0 ? (
+        <div className="set-hint">No project prompts for the focused pane.</div>
+      ) : (
+        sources.map((src) => (
+          <div key={src} className="set-list">
+            <div className="set-hint mono">{src}</div>
+            {project
+              .filter((p) => p.source === src)
+              .map((p) => (
+                <div key={p.name} className="set-item">
+                  <div>
+                    <div>{p.name}</div>
+                    <div className="set-hint mono prompt-preview">{p.text}</div>
                   </div>
                 </div>
               ))}

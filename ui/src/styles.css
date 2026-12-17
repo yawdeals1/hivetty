@@ -682,3 +682,67 @@ button.danger-solid { background: var(--danger); border-color: var(--danger); co
 .diff-lines tr.del { background: color-mix(in srgb, var(--danger) 11%, transparent); }
 .diff-lines tr.del .mark { color: var(--danger); }
 .diff-lines tr.meta .code { color: var(--text-faint); font-style: italic; }
+
+/* prompts */
+.prompt-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 3px; background: var(--wash); color: var(--text-faint); font-size: 10.5px; vertical-align: 1px; }
+.palette-title > .prompt-tag { align-self: flex-start; }
+.prompt-form { display: flex; flex-direction: column; gap: 8px; }
+.prompt-form.wide { width: min(680px, 92vw); }
+.prompt-form label { display: flex; flex-direction: column; gap: 4px; color: var(--text-dim); font-size: 12px; }
+.prompt-form label.row { flex-direction: row; align-items: center; gap: 6px; }
+.prompt-form label.row input { width: auto; }
+.prompt-form textarea, .set-form textarea { width: 100%; resize: vertical; font: 12.5px/1.45 "Cascadia Mono", Consolas, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; outline: none; }
+.prompt-form textarea:focus, .set-form textarea:focus { border-color: var(--accent); }
+.prompt-actions { display: flex; align-items: center; gap: 6px; }
+.prompt-actions .palette-hint { flex: 1; padding: 0; }
+.prompt-preview { white-space: pre-wrap; max-height: 4.5em; overflow: hidden; }
+.set-check { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); white-space: nowrap; }
+button.link { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+.hotkey-field { display: inline-flex; gap: 6px; }
+.hotkey-field button.on { border-color: var(--accent); color: var(--accent); }
+
+/* search all panes */
+.search-all { width: min(820px, 94vw); }
+.search-all-bar { display: flex; gap: 4px; }
+.search-all-bar input { flex: 1; }
+.search-all-bar button { min-width: 32px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+.search-all-bar button.on { background: var(--bg-active); color: var(--accent); }
+.search-all .palette-list { max-height: 60vh; }
+.search-all-pane { position: sticky; top: 0; padding: 6px 10px 3px; background: var(--bg-elev); color: var(--text-dim); font-size: 11.5px; font-weight: 600; }
+.search-hit { padding: 3px 10px 3px 18px; font-size: 12px; }
+.search-hit .mono { white-space: pre; overflow: hidden; text-overflow: ellipsis; font-family: "Cascadia Mono", Consolas, monospace; }
+.search-hit mark { background: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); border-radius: 2px; }
+
+/* command history */
+.history-panel { position: absolute; top: 8px; right: 16px; bottom: 8px; z-index: 30; width: min(380px, 45%); display: flex; flex-direction: column; background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 6px 24px var(--shadow); }
+.history-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 4px; }
+.history-head .set-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-filter { margin: 4px 10px 6px; padding: 4px 8px; }
+.history-list { flex: 1; overflow-y: auto; min-height: 0; padding: 0 4px; }
+.history-list > .set-hint { padding: 10px; line-height: 1.5; }
+.history-item { display: flex; gap: 8px; align-items: flex-start; padding: 6px; border-radius: 5px; cursor: pointer; }
+.history-item:hover, .history-item.sel { background: var(--bg-hover); }
+.history-item.sel { background: var(--bg-active); }
+.history-status { flex: none; min-width: 22px; height: 18px; padding: 0 3px; display: inline-flex; align-items: center; justify-content: center; border-radius: 3px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.history-status.ok { color: var(--ok); }
+.history-status.bad { color: var(--on-accent); background: var(--danger); }
+.history-status.run { color: var(--accent); }
+.history-body { flex: 1; min-width: 0; }
+.history-cmd { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 3.2em; overflow: hidden; }
+.history-meta { color: var(--text-faint); font-size: 11px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.history-actions { display: none; gap: 2px; }
+.history-item:hover .history-actions, .history-item.sel .history-actions { display: flex; }
+.history-actions button { font-size: 11px; padding: 1px 6px; }
+.history-foot { padding: 6px 10px; border-top: 1px solid var(--hairline); font-size: 11px; }
+
+/* recording */
+.rec-badge { position: absolute; top: 6px; right: 14px; z-index: 6; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); border-radius: 10px; cursor: pointer; }
+.rec-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); animation: pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }
+.replay { width: min(1100px, 96vw); max-height: 92vh; display: flex; flex-direction: column; gap: 8px; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 20px 60px var(--shadow); padding: 10px; }
+.replay-head { display: flex; align-items: center; gap: 8px; }
+.replay-head .set-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.replay-screen { overflow: auto; background: var(--term-bg, var(--bg)); border-radius: var(--radius); padding: 6px; min-height: 200px; }
+.replay-controls { display: flex; align-items: center; gap: 8px; }
+.replay-controls input[type="range"] { flex: 1; accent-color: var(--accent); }
+.replay-controls .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }

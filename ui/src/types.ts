@@ -273,6 +273,8 @@ export interface Info {
   pipe: string;
   version: string;
   debug_perf: boolean;
+  /** which ConPTY new local terminals use */
+  conpty: "bundled" | "inbox";
 }
 
 export interface Theme {
@@ -313,6 +315,16 @@ export interface CustomCommand {
   source?: string | null;
 }
 
+export interface Prompt {
+  name: string;
+  text: string;
+  description?: string | null;
+  submit?: boolean;
+  keybinding?: string | null;
+  /** project file it came from; null = user settings */
+  source?: string | null;
+}
+
 export interface Config {
   font: { family: string; size: number; line_height: number };
   cursor: { style: "bar" | "block" | "underline"; blink: boolean };
@@ -320,7 +332,7 @@ export interface Config {
   themes: Theme[];
   /** interface theme name, or "match" to follow the terminal theme */
   ui_theme: string;
-  terminal: { scrollback: number; copy_on_select: boolean; confirm_multiline_paste: boolean; bell: "attention" | "sound" | "none"; attention_sound: boolean; tmux_shim: boolean; agent_hooks: boolean; wsl_shell_integration: boolean; screen_reader: boolean };
+  terminal: { scrollback: number; copy_on_select: boolean; confirm_multiline_paste: boolean; bell: "attention" | "sound" | "none"; attention_sound: boolean; tmux_shim: boolean; agent_hooks: boolean; wsl_shell_integration: boolean; screen_reader: boolean; inline_images: boolean; bundled_conpty: boolean };
   default_profile?: string;
   profiles: { id: string; name: string; command: string; args: string[]; shell?: string; cwd?: string; env?: Record<string, string> }[];
   hidden_profiles: string[];
@@ -328,6 +340,8 @@ export interface Config {
   session: { restore: boolean; scrollback: boolean; scrollback_lines: number; resume_agents: boolean; persistent: boolean };
   editor?: { command: string; terminal: boolean };
   commands: CustomCommand[];
+  prompts: Prompt[];
+  window: { global_hotkey?: string; hotkey_minimizes: boolean };
   updates: { channel: "stable" | "nightly"; check: boolean; endpoint?: string };
   accounts: { claude: Account[]; codex: Account[]; default_claude?: string; default_codex?: string };
 }

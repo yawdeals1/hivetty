@@ -35,6 +35,29 @@ you when one of them needs you, and it can keep their shells running after you c
   plan limits show as a percentage of each window. Cost is an estimate at API list prices.
 - **Broadcast input** (Ctrl+Shift+M). Type once and send it to the panes you pick, for example
   "run the tests" to five agents.
+- **Prompt library** (Ctrl+Alt+P). Saved prompts and task templates, for you and per project
+  (in the project's `hivetty.json`), inserted into the focused terminal from the picker or the
+  command palette. Placeholders fill in the selected text, clipboard, folder, git branch and
+  date, and `{input:Question}` asks when you use one. Select text and run "Save Selection as
+  Prompt" to keep it. A prompt can press Enter for you or wait for you to edit it.
+- **Command history timeline** (Ctrl+Shift+J). Every command a pane ran, from the shell's
+  prompt marks (OSC 133): exit code, start time and duration. Click one to scroll to it and
+  select its output, or copy the output or run it again. Ctrl+Shift+↑/↓ jumps between
+  commands in the terminal.
+- **Search all panes** (Ctrl+Alt+F). Searches the scrollback of every terminal at once and
+  jumps to the match, across workspaces and tabs.
+- **Session recording** (Ctrl+Alt+Shift+R, or `hivetty record start|stop`). Records a pane's
+  output (never your keystrokes) to an asciicast `.cast` file in `Documents\Hivetty\recordings`.
+  Replay it in Hivetty (Ctrl+click the path, `hivetty open file.cast`, or "Replay a
+  Recording…"), or share it with asciinema.
+- **Inline images.** Programs can print Sixel images (`chafa -f sixel`, `img2sixel`, matplotlib
+  sixel backends) right in the terminal. The iTerm2 protocol works too, but ConPTY doesn't
+  reserve room for those images, so text printed after one can cover it; prefer Sixel.
+- **Fast ConPTY.** Hivetty ships Microsoft's ConPTY (`conpty.dll` + `OpenConsole.exe`, the one
+  Windows Terminal uses) and uses it instead of the one built into Windows: 3–10× faster when a
+  program prints a lot, and it passes Sixel images through. Turn it off in Settings → Terminal.
+- **Quake-style global hotkey.** Set one in Settings → Terminal → Window (for example Ctrl+`)
+  to bring Hivetty to the front from any app and hide it again.
 - **Persistent sessions.** A detached session host (`hivetty-host`) owns the ConPTYs, so shells
   and agents keep running after the app closes. On the next launch Hivetty reattaches and
   replays the output you missed.
@@ -87,7 +110,8 @@ Settings live in `%APPDATA%\Hivetty\hivetty.json`. The file is JSONC, so comment
 commas are allowed. Your editor can autocomplete it using
 [`schemas/hivetty.schema.json`](schemas/hivetty.schema.json).
 
-You can put a `hivetty.json` or `.hivetty.json` in a project folder to define custom commands.
+You can put a `hivetty.json` or `.hivetty.json` in a project folder to define custom commands
+and prompts.
 Hivetty looks for it from the pane's current directory up to the root.
 See [`schemas/hivetty-project.schema.json`](schemas/hivetty-project.schema.json).
 

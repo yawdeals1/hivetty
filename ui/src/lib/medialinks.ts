@@ -4,7 +4,7 @@ import { useStore } from "../state/store";
 import type { Id } from "../types";
 import { agentImagePath, claudeSession, findPastedImage } from "./agentimages";
 
-const EXT = "png|jpe?g|gif|webp|bmp|svg|ico|avif|apng|jfif|mp4|webm|mov|m4v|ogv|mkv|mp3|wav|ogg|oga|m4a|aac|flac|opus|weba";
+const EXT = "cast|png|jpe?g|gif|webp|bmp|svg|ico|avif|apng|jfif|mp4|webm|mov|m4v|ogv|mkv|mp3|wav|ogg|oga|m4a|aac|flac|opus|weba";
 
 /**
  * Media file paths in terminal output: Windows absolute (C:\x\a.png, C:/x/a.png), Git Bash
@@ -50,7 +50,10 @@ export function mediaFileLinks(term: Terminal, pane: Id): ILinkProvider {
             if (!ev.ctrlKey) return;
             const cwd = useStore.getState().model.panes[pane]?.local_cwd;
             const path = resolveMediaPath(raw, cwd);
-            if (path) api.mediaOpen(path, pane).catch((e) => console.warn("can't open", path, e));
+            if (!path) return;
+            // a terminal recording opens in the replay viewer
+            if (/\.cast$/i.test(path)) useStore.getState().set({ overlay: "replay", replayPath: path });
+            else api.mediaOpen(path, pane).catch((e) => console.warn("can't open", path, e));
           },
         });
       }

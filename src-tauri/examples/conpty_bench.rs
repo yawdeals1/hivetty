@@ -1,15 +1,30 @@
 //! Raw ConPTY throughput: run a command in a pseudo console and count output bytes.
-//! cargo run --release -p hivetty-app --example conpty_bench -- <file>
+//! cargo run --release -p hivetty-app --example conpty_bench -- <file> [<folder with conpty.dll>]
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::io::Read;
 use std::time::Instant;
 
 fn main() {
     let file = std::env::args().nth(1).expect("file");
+    if let Some(dir) = std::env::args().nth(2) {
+        let on = hivetty_core::conpty::use_bundled(Some(std::path::Path::new(&dir)));
+        println!("bundled conpty: {on}");
+    }
     for (cols, rows) in [(120u16, 30u16), (240, 60)] {
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).unwrap();
-        let mut cmd = CommandBuilder::new("cmd.exe");
-        cmd.args(["/c", "type", &file]);
+        // HIVETTY_BENCH_CAT=<cat.exe>: a producer that writes in large chunks (cmd's `type` writes per line)
+        let mut cmd = match std::env::var("HIVETTY_BENCH_CAT") {
+            Ok(cat) => {
+                let mut c = CommandBuilder::new(cat);
+                c.arg(&file);
+                c
+            }
+            Err(_) => {
+                let mut c = CommandBuilder::new("cmd.exe");
+                c.args(["/c", "type", &file]);
+                c
+            }
+        };
         let t = Instant::now();
         let mut child = pair.slave.spawn_command(cmd).unwrap();
         drop(pair.slave);

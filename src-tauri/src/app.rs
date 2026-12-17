@@ -557,6 +557,15 @@ pub fn show_main_window(app: &AppHandle) {
     crate::perf::mark("window shown");
 }
 
+/// Bring the main window to the front (e.g. `hivetty open` from another app).
+pub fn show_window_now(app: &AppHandle) {
+    if let Some(w) = app.get_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
 static RESTORED: parking_lot::Mutex<bool> = parking_lot::Mutex::new(false);
 static RESTORED_CV: parking_lot::Condvar = parking_lot::Condvar::new();
 

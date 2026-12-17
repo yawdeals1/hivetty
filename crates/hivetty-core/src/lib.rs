@@ -1,5 +1,7 @@
 //! Hivetty core: state model, OSC parsing, and IPC protocol types shared by the app and CLI.
 pub mod chromium;
+#[cfg(windows)]
+pub mod conpty;
 pub mod config;
 pub mod hooks;
 pub mod hostproto;

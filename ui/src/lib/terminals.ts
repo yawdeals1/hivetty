@@ -7,6 +7,8 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SerializeAddon } from "@xterm/addon-serialize";
+import type { ImageAddon } from "@xterm/addon-image";
+import { trackMarks } from "./marks";
 import { openUrl } from "./open";
 import { mediaFileLinks, pastedImageLinks } from "./medialinks";
 import { pickTheme, restoreTrailer, sanitizeScrollback, themeToXterm } from "./termutil";
@@ -31,6 +33,8 @@ export interface TermSettings {
   sessionLines: number;
   /** expose output to screen readers (xterm's accessibility tree) */
   screenReader: boolean;
+  /** Sixel / iTerm2 inline images */
+  inlineImages: boolean;
 }
 
 const settings: TermSettings = {
@@ -52,6 +56,7 @@ const settings: TermSettings = {
   bell: "attention",
   sessionLines: 2000,
   screenReader: false,
+  inlineImages: true,
 };
 
 export function termSettings(): Readonly<TermSettings> {
@@ -70,6 +75,7 @@ export interface TermEntry {
   /** output arrived since the last scrollback save */
   dirty: boolean;
   webgl?: WebglAddon;
+  image?: ImageAddon;
 }
 
 /**
@@ -146,6 +152,8 @@ export function getTerminal(pane: Id): TermEntry {
   term.loadAddon(serialize);
   term.loadAddon(unicode);
   term.unicode.activeVersion = "11";
+  // shell-integration marks → command history (Ctrl+Shift+J, Ctrl+Shift+↑/↓)
+  trackMarks(term);
   term.loadAddon(new WebLinksAddon((ev, uri) => ev.ctrlKey && openUrl(uri)));
   // Ctrl+click an image/video/audio path (e.g. a screenshot an agent saved) to view it here.
   term.registerLinkProvider(mediaFileLinks(term, pane));
@@ -206,8 +214,122 @@ export function getTerminal(pane: Id): TermEntry {
   });
 
   e = { term, fit, search, serialize, el, opened: false, lastSize: "", dirty: false };
+  if (settings.inlineImages) enableImages(e);
   entries.set(pane, e);
   return e;
+}
+
+/** Sixel and iTerm2 (OSC 1337) inline images. The addon (with its Sixel decoder) loads after
+ *  startup; terminals opened before it arrives get it then. */
+let imageModule: typeof import("@xterm/addon-image") | null = null;
+let imageLoading: Promise<void> | null = null;
+
+function enableImages(e: TermEntry) {
+  if (e.image) return;
+  if (!imageModule) {
+    imageLoading ??= import("@xterm/addon-image")
+      .then((m) => {
+        imageModule = m;
+        if (settings.inlineImages) for (const en of entries.values()) enableImages(en);
+      })
+      .catch((err) => console.warn("inline images unavailable", err));
+    return;
+  }
+  try {
+    const image = new imageModule.ImageAddon({ sixelSizeLimit: 25_000_000, storageLimit: 64, showPlaceholder: true, iipSizeLimit: 20_000_000 });
+    e.term.loadAddon(image);
+    e.image = image;
+    syncImagesWithConpty(e.term, image);
+  } catch (err) {
+    console.warn("inline images unavailable", err);
+  }
+}
+
+/** Inline images for another xterm (the recording replayer). */
+export async function loadImageSupport(term: Terminal): Promise<void> {
+  imageModule ??= await import("@xterm/addon-image");
+  const image = new imageModule.ImageAddon({ sixelSizeLimit: 25_000_000, storageLimit: 64, showPlaceholder: true, iipSizeLimit: 20_000_000 });
+  term.loadAddon(image);
+  syncImagesWithConpty(term, image);
+}
+
+/**
+ * Keep the cursor where ConPTY thinks it is after an image.
+ *
+ * Every pane's output comes through ConPTY, which keeps its own copy of the screen and moves
+ * the cursor with absolute positions. It lays Sixel images out on a fixed 10×20-pixel cell grid
+ * (the cursor ends floor(height / 20) rows down) and doesn't know the iTerm2 protocol at all (the
+ * cursor doesn't move). xterm's image addon instead uses the real cell size, so without this the
+ * text after an image lands on the wrong rows. Sixel images are scaled to ConPTY's grid and the
+ * cursor is put where ConPTY has it; iTerm2 images are drawn over the cells without moving it.
+ */
+const CONPTY_CELL = { width: 10, height: 20 };
+
+function syncImagesWithConpty(term: Terminal, image: ImageAddon) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const priv = image as any;
+  const storage = priv._storage;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const core = (term as any)._core;
+  if (!storage?.addImage || !priv._renderer || !core?.buffer || !core._inputHandler) return;
+  // The addon asks for a "desynchronized" (low-latency overlay) canvas, which Chromium can
+  // composite as solid black inside scrolled or overlaid containers (seen in the replay viewer).
+  const insert = priv._renderer.insertLayerToDom;
+  if (typeof insert === "function") {
+    priv._renderer.insertLayerToDom = function (this: unknown, ...args: unknown[]) {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (HTMLCanvasElement.prototype as any).getContext = function (this: HTMLCanvasElement, type: string, opts?: Record<string, unknown>) {
+        return getContext.call(this, type as "2d", opts ? { ...opts, desynchronized: false } : opts);
+      };
+      try {
+        return insert.apply(this, args);
+      } finally {
+        HTMLCanvasElement.prototype.getContext = getContext;
+      }
+    };
+  }
+  let kind: "sixel" | "iip" | null = null;
+  // registered after the addon's handlers, so these run first and pass the data on
+  term.parser.registerDcsHandler({ final: "q" }, () => {
+    kind = "sixel";
+    return false;
+  });
+  term.parser.registerOscHandler(1337, () => {
+    kind = "iip";
+    return false;
+  });
+  const addImage = storage.addImage.bind(storage);
+  storage.addImage = (canvas: HTMLCanvasElement | ImageBitmap) => {
+    const k = kind;
+    kind = null;
+    const cell = priv._renderer.cellSize as { width: number; height: number };
+    const buf = core.buffer;
+    const x0: number = buf.x;
+    const y0: number = buf.y;
+    const base0: number = buf.ybase;
+    if (k === "sixel" && cell.width > 0 && cell.height > 0) {
+      const scale = cell.height / CONPTY_CELL.height;
+      const w = Math.max(1, Math.round(canvas.width * scale));
+      const h = Math.max(1, Math.round(canvas.height * scale));
+      const scaled = document.createElement("canvas");
+      scaled.width = w;
+      scaled.height = h;
+      scaled.getContext("2d")?.drawImage(canvas, 0, 0, w, h);
+      const want = Math.floor(canvas.height / CONPTY_CELL.height); // rows ConPTY moves down
+      addImage(scaled);
+      const moved = buf.y + buf.ybase - (y0 + base0);
+      for (let i = moved; i < want; i++) core._inputHandler.lineFeed();
+      if (moved > want) buf.y = Math.max(0, buf.y - (moved - want));
+      buf.x = x0;
+      return;
+    }
+    addImage(canvas);
+    if (k === "iip") {
+      buf.x = x0;
+      buf.y = Math.max(0, y0 - (buf.ybase - base0));
+    }
+  };
 }
 
 async function pasteInto(pane: Id) {
@@ -299,6 +421,11 @@ export function applySettings(p: Partial<TermSettings>) {
     if (o.scrollback !== settings.scrollback) o.scrollback = settings.scrollback;
     if (o.theme !== settings.theme) o.theme = settings.theme;
     if (o.screenReaderMode !== settings.screenReader) o.screenReaderMode = settings.screenReader;
+    if (settings.inlineImages && !e.image) enableImages(e);
+    else if (!settings.inlineImages && e.image) {
+      e.image.dispose();
+      e.image = undefined;
+    }
     fitTerminal(id);
   }
 }
@@ -318,6 +445,7 @@ export function settingsFromConfig(c: Config, builtin: Theme[]): Partial<TermSet
     bell: c.terminal.bell,
     sessionLines: c.session.scrollback ? c.session.scrollback_lines : 0,
     screenReader: c.terminal.screen_reader,
+    inlineImages: c.terminal.inline_images ?? true,
     ...(t ? { theme: themeToXterm(t) } : {}),
   };
 }
@@ -423,4 +551,9 @@ export function clearScrollback(pane: Id) {
 
 export function terminalEntry(pane: Id) {
   return entries.get(pane);
+}
+
+/** Every live terminal (for search across panes). */
+export function allTerminals(): [Id, TermEntry][] {
+  return [...entries.entries()].filter(([, e]) => e.opened);
 }

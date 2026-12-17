@@ -1,9 +1,9 @@
 import { create } from "zustand";
 import { parseAgentImagePath } from "../lib/agentimages";
 import type { UsageSummary } from "../types";
-import type { ConfigState, CustomCommand, Id, Info, Model, Pane, PaneStatus, Surface, UpdateStatus, Workspace } from "../types";
+import type { ConfigState, CustomCommand, Id, Info, Model, Pane, PaneStatus, Prompt, Surface, UpdateStatus, Workspace } from "../types";
 
-export type Overlay = null | "palette" | "rename" | "find" | "settings" | "findFiles" | "board" | "newAgent" | "removeWorktree";
+export type Overlay = null | "palette" | "prompts" | "promptInput" | "savePrompt" | "rename" | "find" | "searchAll" | "history" | "replay" | "settings" | "findFiles" | "board" | "newAgent" | "removeWorktree";
 
 interface UiState {
   model: Model;
@@ -11,6 +11,18 @@ interface UiState {
   config: ConfigState | null;
   /** user + project custom commands for the focused pane (refreshed when the palette opens) */
   commands: CustomCommand[];
+  /** user + project prompts for the focused pane */
+  prompts: Prompt[];
+  /** pending {input} questions while inserting a prompt */
+  promptInput: { questions: string[]; resolve: (answers: string[] | null) => void } | null;
+  /** text to save as a new prompt (from a selection) */
+  savePromptText: string;
+  /** panes being recorded → their .cast file */
+  recordings: Record<Id, string>;
+  /** recording open in the replay viewer */
+  replayPath: string | null;
+  /** pane whose command history is shown (null: the focused one) */
+  historyPane: Id | null;
   sidebarOpen: boolean;
   notificationsOpen: boolean;
   /** file explorer panel */
@@ -48,6 +60,12 @@ export const useStore = create<UiState>((set) => ({
   info: null,
   config: null,
   commands: [],
+  prompts: [],
+  promptInput: null,
+  savePromptText: "",
+  recordings: {},
+  replayPath: null,
+  historyPane: null,
   sidebarOpen: true,
   notificationsOpen: false,
   filesOpen: readFlag("hivetty.filesOpen"),

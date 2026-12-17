@@ -28,10 +28,14 @@ pub struct Info {
     version: &'static str,
     /// HIVETTY_DEBUG_PERF: the UI reports terminal throughput through `debug_log`.
     debug_perf: bool,
+    /// "bundled" (shipped conpty.dll + OpenConsole.exe) or "inbox" (Windows' own).
+    conpty: &'static str,
 }
 
 pub fn info(st: &AppState) -> Info {
-    Info { profiles: st.profiles.lock().clone(), default_profile: st.default_profile.lock().clone(), pipe: st.pipe_name.clone(), version: env!("CARGO_PKG_VERSION"), debug_perf: std::env::var_os("HIVETTY_DEBUG_PERF").is_some() }
+    Info { profiles: st.profiles.lock().clone(), default_profile: st.default_profile.lock().clone(), pipe: st.pipe_name.clone(), version: env!("CARGO_PKG_VERSION"), debug_perf: std::env::var_os("HIVETTY_DEBUG_PERF").is_some(),
+        conpty: if hivetty_core::conpty::in_use().is_some() { "bundled" } else { "inbox" },
+    }
 }
 
 #[tauri::command(async)]
@@ -608,6 +612,40 @@ pub fn workspace_set_folder(app: AppHandle, workspace: WorkspaceId, path: Option
 #[tauri::command(async)]
 pub fn terminal_here(app: AppHandle, path: String) -> R<PaneId> {
     crate::files::terminal_here(&app, &path).map_err(e)
+}
+
+// ---- session recording ----
+
+#[tauri::command(async)]
+pub fn record_start(app: AppHandle, pane: Option<PaneId>, path: Option<String>) -> R<String> {
+    crate::recording::start(&app, pane, path).map(|(_, p)| p.display().to_string()).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn record_stop(app: AppHandle, pane: Option<PaneId>) -> R<String> {
+    crate::recording::stop(&app, pane).map(|p| p.display().to_string()).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn record_list(app: AppHandle) -> Vec<crate::recording::Active> {
+    crate::recording::list(&app)
+}
+
+#[tauri::command(async)]
+pub fn record_read(path: String) -> R<String> {
+    crate::recording::read(&path).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn record_pick(app: AppHandle) -> Option<String> {
+    crate::recording::pick(&app)
+}
+
+#[tauri::command(async)]
+pub fn record_dir() -> String {
+    let d = crate::recording::default_dir();
+    let _ = std::fs::create_dir_all(&d);
+    d.display().to_string()
 }
 
 #[tauri::command(async)]

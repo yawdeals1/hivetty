@@ -41,6 +41,7 @@ tauri-plugin-window-state = "2"
 winreg = "0.56"
 arboard = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
+tauri-plugin-global-shortcut = "2"
 
 [features]
 # Serve the bundled frontend (ui/dist) instead of the Vite dev server.
