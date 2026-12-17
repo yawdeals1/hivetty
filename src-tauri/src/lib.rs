@@ -1,4 +1,5 @@
 mod accounts;
+mod agents;
 mod agent_images;
 mod app;
 mod browser;
@@ -19,11 +20,14 @@ mod profiles;
 mod project;
 mod pty;
 mod remote;
+mod review;
 mod rpc;
 mod session;
 mod shell_integration;
 mod tmux;
 mod updater;
+mod usage;
+mod worktree;
 
 use app::AppState;
 use tauri::Manager;
@@ -58,6 +62,8 @@ pub fn run() {
             updater::start(handle.clone());
             agent_hooks::ensure(&handle);
             accounts::ensure_hooks(&handle);
+            agents::init_toasts(&handle);
+            usage::warm(handle.clone());
             // Restoring spawns shells (and maybe browser webviews), which takes a while. Do it off
             // the main thread: the UI's page is served from the main thread, so blocking it here
             // delays the first frame. get_state waits for this to finish.
@@ -203,6 +209,18 @@ pub fn run() {
             commands::account_set_default,
             commands::account_sign_in,
             commands::workspace_set_account,
+            commands::agent_answer,
+            commands::pty_paste,
+            commands::pty_broadcast,
+            commands::usage_summary,
+            commands::worktree_suggest,
+            commands::worktree_create,
+            commands::worktree_state,
+            commands::worktree_remove,
+            commands::git_diff,
+            commands::git_act,
+            commands::loc_count,
+            commands::diff_open,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hivetty");

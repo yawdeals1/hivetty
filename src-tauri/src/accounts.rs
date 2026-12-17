@@ -483,3 +483,17 @@ mod tests {
         assert_eq!(cfg.effective("codex", None), None);
     }
 }
+
+/// Every account's config folder, `(tool, id, display name, folder)`, the tool's own login first.
+/// Cheap (no sign-in check), for the usage indexer.
+pub fn account_dirs(app: &AppHandle) -> Vec<(String, String, String, PathBuf)> {
+    let cfg = app.state::<AppState>().config.lock().config.accounts.clone();
+    let mut out = Vec::new();
+    for tool in ACCOUNT_TOOLS {
+        out.push((tool.to_string(), DEFAULT_ACCOUNT.to_string(), format!("{} login", label(tool)), default_dir(tool)));
+        for a in cfg.list(tool) {
+            out.push((tool.to_string(), a.id.clone(), a.name.clone(), dir_of(tool, a)));
+        }
+    }
+    out
+}

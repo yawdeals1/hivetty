@@ -28,6 +28,10 @@ pub enum PaneKind {
     Media {
         path: String,
     },
+    /// The working-tree diff of a git repository, with stage / revert / send-to-agent.
+    Diff {
+        root: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +60,48 @@ pub struct Pane {
     /// Restored from a saved session with a recorded agent session that hasn't been resumed yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resumable: bool,
+    /// What the coding agent in this pane is doing, from its hooks (not saved with the session).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<AgentStatus>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentState {
+    /// Running a turn.
+    Working,
+    /// Asking for permission (a tool call to approve).
+    Waiting,
+    /// Turn over, waiting for the next prompt.
+    Finished,
+    /// Started but no turn yet, or the agent exited.
+    Idle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentStatus {
+    /// "claude", "codex", ...
+    pub agent: String,
+    pub state: AgentState,
+    /// Unix millis when this state began.
+    pub since: u64,
+    /// Last thing the agent said (finished turn text, or the permission it asks for).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// A workspace made by "New agent workspace": a git worktree on its own branch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorktreeInfo {
+    /// The main checkout the worktree belongs to.
+    pub repo: String,
+    pub path: String,
+    pub branch: String,
+    /// Commit the branch started from (to tell whether it has new commits).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -114,6 +160,9 @@ pub struct Workspace {
     /// default from settings. The value is an account id, or "default" for the tool's own login.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub accounts: std::collections::BTreeMap<String, String>,
+    /// Set for agent workspaces created on their own git worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<WorktreeInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,10 +211,19 @@ impl Pane {
             PaneKind::Media { path } => Some(path.clone()),
             _ => None,
         };
-        let mut p = Pane { id: Uuid::new_v4(), kind, title: None, cwd: None, local_cwd: None, unread: false, running: false, last_exit: None, exited: false, agent: None, git: None, ports: Vec::new(), resumable: false };
+        let diff = match &kind {
+            PaneKind::Diff { root } => Some(root.clone()),
+            _ => None,
+        };
+        let mut p = Pane { id: Uuid::new_v4(), kind, title: None, cwd: None, local_cwd: None, unread: false, running: false, last_exit: None, exited: false, agent: None, git: None, ports: Vec::new(), resumable: false, status: None };
         p.set_cwd(cwd);
         if let Some(path) = media {
             p.show_media(path);
+        }
+        if let Some(root) = diff {
+            // new terminals opened next to a diff start in its repository
+            p.cwd = Some(root.clone());
+            p.local_cwd = Some(root);
         }
         p
     }
@@ -186,7 +244,7 @@ impl Pane {
     pub fn profile(&self) -> Option<&str> {
         match &self.kind {
             PaneKind::Terminal { profile, .. } => Some(profile),
-            PaneKind::Browser { .. } | PaneKind::Media { .. } => None,
+            PaneKind::Browser { .. } | PaneKind::Media { .. } | PaneKind::Diff { .. } => None,
         }
     }
 
@@ -224,7 +282,7 @@ impl Model {
     pub fn new_workspace(&mut self, name: Option<String>, kind: PaneKind) -> (WorkspaceId, PaneId) {
         let (surface, pane) = self.new_surface_struct(kind);
         let name = name.unwrap_or_else(|| format!("Workspace {}", self.workspaces.len() + 1));
-        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: surface.id, surfaces: vec![surface], remote: None, folder: None, accounts: Default::default() };
+        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: surface.id, surfaces: vec![surface], remote: None, folder: None, accounts: Default::default(), worktree: None };
         let id = ws.id;
         self.workspaces.push(ws);
         self.active_workspace = Some(id);
@@ -256,7 +314,7 @@ impl Model {
             surfaces.push(Surface { id: Uuid::new_v4(), title: None, root: Node::leaf(id), focused: id, zoomed: None });
         }
         let first = surfaces.first()?.id;
-        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: first, surfaces, remote: None, folder: None, accounts: Default::default() };
+        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: first, surfaces, remote: None, folder: None, accounts: Default::default(), worktree: None };
         let id = ws.id;
         self.workspaces.push(ws);
         self.active_workspace.get_or_insert(id);

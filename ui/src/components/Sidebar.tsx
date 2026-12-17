@@ -8,6 +8,8 @@ import { openPort, openUrl } from "../lib/open";
 import { AttentionMenu } from "./AttentionMenu";
 import { chordsFor, prettyChord } from "../lib/keymap";
 import { useReorder } from "../lib/reorder";
+import { addTokens, fmtCost, fmtTokens, openDiff, openNewAgent, openRemoveWorktree, STATE_LABELS, tokensTitle, totalTokens, ZERO } from "../lib/agents";
+import type { AgentState } from "../types";
 
 const COLORS = ["", "#f5b53d", "#5fa8ff", "#8fd18b", "#ef6b73", "#c98bf5", "#5fd1d1"];
 
@@ -24,6 +26,7 @@ export function Sidebar() {
     <aside className="sidebar" aria-label="Workspaces">
       <div className="sidebar-header">
         <span className="brand">Hivetty</span>
+        <BoardButton />
         <button className="icon-btn" title="Open folder… (Ctrl+Shift+O)" aria-label="Open folder" onClick={() => openFolder()}>
           <FolderIcon />
         </button>
@@ -72,6 +75,31 @@ export function Sidebar() {
         </div>
       </div>
     </aside>
+  );
+}
+
+function BoardButton() {
+  const open = useStore((s) => s.overlay === "board");
+  const waiting = useStore((s) => Object.values(s.model.panes).filter((p) => p.status?.state === "waiting").length);
+  const working = useStore((s) => Object.values(s.model.panes).filter((p) => p.status?.state === "working").length);
+  const chord = chordsFor("agents.board")[0];
+  return (
+    <button
+      className={`icon-btn board-btn ${open ? "open" : ""} ${waiting ? "waiting" : ""}`}
+      title={`Agent board${working ? ` · ${working} working` : ""}${waiting ? ` · ${waiting} need approval` : ""}${chord ? ` (${prettyChord(chord)})` : ""}`}
+      aria-label="Agent status board"
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      onClick={() => useStore.getState().set({ overlay: open ? null : "board" })}
+    >
+      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+        <rect x="9" y="1.5" width="5.5" height="5.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+        <rect x="1.5" y="9" width="5.5" height="5.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+        <rect x="9" y="9" width="5.5" height="5.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+      </svg>
+      {working + waiting > 0 && <span className={`board-count ${waiting ? "waiting" : ""}`}>{working + waiting}</span>}
+    </button>
   );
 }
 
@@ -207,6 +235,11 @@ function WorkspaceItem({
   const ports = [...new Set(allPanes.flatMap((p) => p.ports ?? []))].sort((a, b) => a - b);
   const cfg = useStore((s) => s.config?.config);
   const accountChips = TOOLS.map(([tool, label]) => [tool, label, effectiveAccount(cfg, ws, tool)] as const).filter(([, , name]) => name);
+  const usage = useStore((s) => s.usage);
+  const tokens = allPanes.reduce((t, p) => (usage?.panes[p.id] ? addTokens(t, usage.panes[p.id]) : t), ZERO);
+  const states: Partial<Record<AgentState, number>> = {};
+  for (const p of allPanes) if (p.status && p.status.state !== "idle") states[p.status.state] = (states[p.status.state] ?? 0) + 1;
+  const stateChips = (["waiting", "working", "finished"] as AgentState[]).filter((s) => states[s]);
 
   return (
     <div
@@ -262,15 +295,34 @@ function WorkspaceItem({
         {focused?.cwd ? shortPath(focused.cwd) : paneLabel(focused)}
         {ws.surfaces.length > 1 && <span className="ws-tabs"> · {ws.surfaces.length} tabs</span>}
       </div>
-      {(git || ports.length > 0 || ws.remote || accountChips.length > 0) && (
+      {(git || ports.length > 0 || ws.remote || accountChips.length > 0 || stateChips.length > 0 || tokens.messages > 0 || ws.worktree) && (
         <div className="ws-chips">
           {ws.remote && (
             <span className="chip remote" title={`SSH: ${ws.remote.host}${ws.remote.port ? `:${ws.remote.port}` : ""}\nBrowser panes here go through an ssh tunnel`}>
               ⇄ {ws.remote.host.split("@").pop()}
             </span>
           )}
+          {stateChips.map((s) => (
+            <span key={s} className={`chip agent-state ${s}`} title={`${states[s]} agent${states[s] === 1 ? "" : "s"}: ${STATE_LABELS[s].toLowerCase()}`}>
+              <span className={`dot ${s}`} />
+              {states[s]! > 1 ? `${states[s]} ` : ""}
+              {s === "waiting" ? "approve" : s}
+            </span>
+          ))}
+          {ws.worktree && (
+            <span className="chip worktree" title={`Agent worktree\n${ws.worktree.path}\nRight-click the workspace to remove it`}>
+              worktree
+            </span>
+          )}
           {git && (
-            <span className="chip branch" title={git.root}>
+            <span
+              className="chip branch clickable"
+              title={`${git.root}\nClick to review the changes`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void openDiff(git.root, focused?.id);
+              }}
+            >
               <BranchIcon />
               {git.branch}
               {git.dirty && <span className="dirty" title="Uncommitted changes">●</span>}
@@ -294,6 +346,12 @@ Right-click the workspace to change it`}>
               {tool === "claude" ? "✳" : "◎"} {name}
             </span>
           ))}
+          {tokens.messages > 0 && (
+            <span className="chip usage" title={tokensTitle(tokens, "Agents in this workspace")}>
+              {fmtTokens(totalTokens(tokens))}
+              {tokens.cost > 0 && ` · ${fmtCost(tokens.cost)}`}
+            </span>
+          )}
           {ports.map((port) => (
             <span
               key={port}
@@ -336,6 +394,20 @@ Right-click the workspace to change it`}>
           >
             {ws.folder ? "Change folder…" : "Set folder…"}
           </div>
+          <div className="menu-sep" />
+          {git && (
+            <div className="menu-item" onClick={() => { setCtx(null); void openDiff(git.root, focused?.id); }}>
+              Review changes
+            </div>
+          )}
+          <div className="menu-item" onClick={() => { setCtx(null); openNewAgent(git?.root ?? ws.folder ?? focused?.local_cwd); }}>
+            New agent workspace from here…
+          </div>
+          {ws.worktree && (
+            <div className="menu-item danger" onClick={() => { setCtx(null); openRemoveWorktree(ws.id); }}>
+              Remove worktree…
+            </div>
+          )}
           <div className="menu-sep" />
           <AccountMenu ws={ws} cfg={cfg} onDone={() => setCtx(null)} />
           <div className="menu-sep" />

@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { Loc, RepoDiff, UsageSummary, WorktreeState, WorktreeSuggestion } from "../types";
 import type { Account, AccountStatus, AgentImage, AccountTool, BrowserProfile, FsEntry, FsStat, ConfigState, CustomCommand, Dir, FindMessage, FindOpts, HostStatus, Id, ImportReport, Info, Model, Theme, UpdateStatus } from "../types";
 
 export const api = {
@@ -106,5 +107,18 @@ export const api = {
   accountSignIn: (tool: AccountTool, id: string) => invoke("account_sign_in", { tool, id }),
   /** id: account id, "default" (the tool's own login), or null to follow the settings default */
   workspaceSetAccount: (workspace: Id, tool: AccountTool, id: string | null) => invoke("workspace_set_account", { workspace, tool, id }),
+  agentAnswer: (pane: Id, choice: "allow" | "always" | "deny") => invoke("agent_answer", { pane, choice }),
+  ptyPaste: (pane: Id, text: string, submit: boolean) => invoke("pty_paste", { pane, text, submit }),
+  ptyBroadcast: (panes: Id[], text: string, submit: boolean) => invoke<number>("pty_broadcast", { panes, text, submit }),
+  usageSummary: () => invoke<UsageSummary>("usage_summary"),
+  worktreeSuggest: (dir: string, agent: string) => invoke<WorktreeSuggestion>("worktree_suggest", { dir, agent }),
+  worktreeCreate: (opts: { dir: string; branch: string; base?: string; agent: string; source?: Id }) => invoke<[Id, Id]>("worktree_create", opts),
+  worktreeState: (workspace: Id) => invoke<WorktreeState>("worktree_state", { workspace }),
+  worktreeRemove: (workspace: Id, deleteBranch: boolean, force: boolean) => invoke("worktree_remove", { workspace, deleteBranch, force }),
+  gitDiff: (root: string) => invoke<RepoDiff>("git_diff", { root }),
+  gitAct: (root: string, sig: string, section: "unstaged" | "staged" | "untracked", path: string, hunk: number | null, action: "stage" | "unstage" | "revert") =>
+    invoke("git_act", { root, sig, section, path, hunk, action }),
+  locCount: (dir: string) => invoke<Loc>("loc_count", { dir }),
+  diffOpen: (dir?: string, near?: Id) => invoke<Id>("diff_open", { dir, near }),
   browserSuggest: (query: string) => invoke<{ url: string; title: string }[]>("browser_suggest", { query }),
 };

@@ -1,8 +1,9 @@
 import { create } from "zustand";
 import { parseAgentImagePath } from "../lib/agentimages";
+import type { UsageSummary } from "../types";
 import type { ConfigState, CustomCommand, Id, Info, Model, Pane, PaneStatus, Surface, UpdateStatus, Workspace } from "../types";
 
-export type Overlay = null | "palette" | "rename" | "find" | "settings" | "findFiles";
+export type Overlay = null | "palette" | "rename" | "find" | "settings" | "findFiles" | "board" | "newAgent" | "removeWorktree";
 
 interface UiState {
   model: Model;
@@ -28,6 +29,14 @@ interface UiState {
   updateProgress: number | null;
   /** A browser pane shown full-screen: by the user (button/F11) and/or by the page (video). */
   fullscreen: { pane: Id; user: boolean; page: boolean } | null;
+  /** token usage per pane and account (polled) */
+  usage: UsageSummary | null;
+  /** broadcast input bar: open, and the panes it types into */
+  broadcast: { open: boolean; panes: Id[] };
+  /** "New agent workspace" dialog: the folder whose repository to branch */
+  newAgentDir: string | null;
+  /** "Remove worktree" dialog: its workspace */
+  removeWorktree: Id | null;
   setModel: (m: Model) => void;
   setInfo: (i: Info) => void;
   setConfig: (c: ConfigState) => void;
@@ -51,6 +60,10 @@ export const useStore = create<UiState>((set) => ({
   update: null,
   updateProgress: null,
   fullscreen: null,
+  usage: null,
+  broadcast: { open: false, panes: [] },
+  newAgentDir: null,
+  removeWorktree: null,
   setModel: (model) => set({ model }),
   setInfo: (info) => set({ info }),
   setConfig: (config) => set({ config, fontSize: config.config.font.size }),
@@ -108,6 +121,7 @@ export function paneLabel(p?: Pane): string | undefined {
   if (p.title) return p.title;
   if (p.kind.type === "browser") return p.kind.url;
   if (p.kind.type === "media") return parseAgentImagePath(p.kind.path) ? "Claude image" : basename(p.kind.path);
+  if (p.kind.type === "diff") return `Changes · ${basename(p.kind.root)}`;
   if (p.cwd) return basename(p.cwd);
   return p.kind.profile;
 }

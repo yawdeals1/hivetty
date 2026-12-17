@@ -280,8 +280,8 @@ pub fn pty_attach(st: State<'_, AppState>, pane: PaneId, channel: Channel<Invoke
 }
 
 #[tauri::command(async)]
-pub fn pty_write(st: State<'_, AppState>, pane: PaneId, data: String) {
-    st.ptys.write(pane, data.as_bytes());
+pub fn pty_write(app: AppHandle, pane: PaneId, data: String) {
+    crate::agents::user_input(&app, pane, &data);
 }
 
 #[tauri::command(async)]
@@ -651,4 +651,107 @@ pub fn account_sign_in(app: AppHandle, tool: String, id: String) -> R<()> {
 #[tauri::command(async)]
 pub fn workspace_set_account(app: AppHandle, workspace: WorkspaceId, tool: String, id: Option<String>) -> R<()> {
     crate::accounts::set_workspace(&app, workspace, &tool, id)
+}
+
+// ---- agents: status board, approvals, broadcast, usage ----
+
+/// Answer a coding agent's permission prompt: `choice` = allow | always | deny.
+#[tauri::command(async)]
+pub fn agent_answer(app: AppHandle, pane: PaneId, choice: String) -> R<()> {
+    crate::agents::answer(&app, pane, &choice).map_err(e)
+}
+
+/// Paste text into a pane (bracketed when it has several lines), then press Enter if `submit`.
+#[tauri::command(async)]
+pub fn pty_paste(app: AppHandle, pane: PaneId, text: String, submit: bool) -> R<()> {
+    crate::agents::paste(&app, pane, &text, submit).map_err(e)
+}
+
+/// Type the same text into several panes. Returns how many got it.
+#[tauri::command(async)]
+pub fn pty_broadcast(app: AppHandle, panes: Vec<PaneId>, text: String, submit: bool) -> usize {
+    crate::agents::broadcast(&app, &panes, &text, submit)
+}
+
+#[tauri::command(async)]
+pub fn usage_summary(app: AppHandle) -> crate::usage::Summary {
+    crate::usage::summary(&app)
+}
+
+// ---- agent worktrees ----
+
+#[tauri::command(async)]
+pub fn worktree_suggest(dir: String, agent: String) -> R<crate::worktree::Suggestion> {
+    crate::worktree::suggest(&dir, &agent).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn worktree_create(app: AppHandle, dir: String, branch: String, base: Option<String>, agent: String, source: Option<WorkspaceId>) -> R<(WorkspaceId, PaneId)> {
+    crate::worktree::create(&app, &dir, &branch, base.as_deref(), &agent, source).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn worktree_state(app: AppHandle, workspace: WorkspaceId) -> R<crate::worktree::State> {
+    crate::worktree::state(&app, workspace).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn worktree_remove(app: AppHandle, workspace: WorkspaceId, delete_branch: bool, force: bool) -> R<()> {
+    crate::worktree::remove(&app, workspace, delete_branch, force).map_err(|err| format!("{err:#}"))
+}
+
+// ---- diff review ----
+
+#[tauri::command(async)]
+pub fn git_diff(root: String) -> R<crate::review::Diff> {
+    crate::review::diff(&root).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn git_act(root: String, sig: String, section: String, path: String, hunk: Option<usize>, action: String) -> R<()> {
+    crate::review::act(&root, &sig, &section, &path, hunk, &action).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn loc_count(dir: String) -> R<crate::review::Loc> {
+    crate::review::loc(&dir).map_err(e)
+}
+
+/// Show the diff of the repository `dir` is in: in the current tab's diff pane, or a new one
+/// split beside `near`.
+#[tauri::command(async)]
+pub fn diff_open(app: AppHandle, dir: Option<String>, near: Option<PaneId>) -> R<PaneId> {
+    open_diff(&app, dir, near)
+}
+
+pub fn open_diff(app: &AppHandle, dir: Option<String>, near: Option<PaneId>) -> R<PaneId> {
+    use hivetty_core::model::PaneKind;
+    use tauri::Manager;
+    let st = app.state::<AppState>();
+    let near = near.or(st.model.lock().focused_pane());
+    let dir = dir.or_else(|| {
+        let m = st.model.lock();
+        let p = near.and_then(|p| m.panes.get(&p));
+        p.and_then(|p| p.git.as_ref().map(|g| g.root.clone()).or_else(|| p.local_cwd.clone())).or_else(|| near.and_then(|p| m.workspace_of(p)).and_then(|w| w.folder.clone()))
+    });
+    let dir = dir.ok_or("no folder to show changes for")?;
+    let root = crate::worktree::git(std::path::Path::new(&dir), &["rev-parse", "--show-toplevel"]).map_err(|_| format!("{dir} isn't in a git repository"))?.replace('/', "\\");
+    let existing = {
+        let m = st.model.lock();
+        near.and_then(|p| m.surface_of(p)).map(|s| s.root.panes()).unwrap_or_default().into_iter().find(|p| matches!(m.panes.get(p).map(|p| &p.kind), Some(PaneKind::Diff { .. })))
+    };
+    if let Some(p) = existing {
+        {
+            let mut m = st.model.lock();
+            if let Some(pn) = m.panes.get_mut(&p) {
+                pn.kind = PaneKind::Diff { root: root.clone() };
+                pn.cwd = Some(root.clone());
+                pn.local_cwd = Some(root);
+            }
+            m.focus_pane(p);
+        }
+        emit_state(app);
+        return Ok(p);
+    }
+    app::act_split(app, near, Dir::Right, Some(PaneKind::Diff { root })).map_err(e)
 }

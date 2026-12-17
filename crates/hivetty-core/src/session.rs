@@ -44,6 +44,7 @@ pub fn snapshot(m: &Model, now_ms: u64) -> SessionFile {
                     PaneKind::Terminal { profile, cwd, .. } => PaneKind::Terminal { profile: profile.clone(), cwd: p.cwd.clone().or_else(|| cwd.clone()), command: None },
                     PaneKind::Browser { url } => PaneKind::Browser { url: redact(url) },
                     PaneKind::Media { path } => PaneKind::Media { path: path.clone() },
+                    PaneKind::Diff { root } => PaneKind::Diff { root: root.clone() },
                 };
                 panes.push(PaneSnapshot { id, kind, title: p.title.as_deref().map(redact), agent: p.agent.clone() });
             }

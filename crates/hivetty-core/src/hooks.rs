@@ -52,8 +52,8 @@ impl Agent {
     }
 }
 
-pub const CLAUDE_EVENTS: &[&str] = &["Notification", "Stop", "SessionStart"];
-pub const GEMINI_EVENTS: &[&str] = &["AfterAgent", "Notification"];
+pub const CLAUDE_EVENTS: &[&str] = &["Notification", "Stop", "SessionStart", "UserPromptSubmit"];
+pub const GEMINI_EVENTS: &[&str] = &["AfterAgent", "Notification", "BeforeAgent"];
 pub const CODEX_EVENTS: &[&str] = &["Stop", "PermissionRequest"];
 pub const CURSOR_EVENTS: &[&str] = &["stop"];
 
@@ -266,6 +266,15 @@ pub struct HookNotice {
     pub session_id: Option<String>,
     pub cwd: Option<String>,
     pub transcript_path: Option<String>,
+    /// What the agent is doing now: "working" | "waiting" (needs approval) | "finished" | "idle".
+    /// None leaves the pane's state as it was.
+    pub state: Option<&'static str>,
+}
+
+/// Does a "needs your attention" message ask for an approval (vs. plain idle reminders)?
+fn asks_permission(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("permission") || m.contains("approv") || m.contains("allow ")
 }
 
 const FINISHED: &str = "Finished — waiting for your input";
@@ -290,10 +299,17 @@ pub fn parse_claude(payload: &Value) -> HookNotice {
     let event = s("hook_event_name").unwrap_or_default();
     let body = match event.as_str() {
         "Notification" => s("message").or(Some("Claude needs your attention".into())),
-        "Stop" | "SubagentStop" => Some(FINISHED.into()),
+        "Stop" => Some(FINISHED.into()),
         _ => None,
     };
-    HookNotice { title: Some("Claude Code".into()), body, session_id: s("session_id"), cwd: s("cwd"), transcript_path: s("transcript_path") }
+    let state = match event.as_str() {
+        "Notification" => body.as_deref().filter(|b| asks_permission(b)).map(|_| "waiting"),
+        "Stop" => Some("finished"),
+        "UserPromptSubmit" => Some("working"),
+        "SessionStart" => Some("idle"),
+        _ => None,
+    };
+    HookNotice { title: Some("Claude Code".into()), body, session_id: s("session_id"), cwd: s("cwd"), transcript_path: s("transcript_path"), state }
 }
 
 pub fn parse_codex(payload: &Value) -> HookNotice {
@@ -310,7 +326,15 @@ pub fn parse_codex(payload: &Value) -> HookNotice {
             Some(other) => Some(other.replace('-', " ")),
         },
     };
-    HookNotice { title: Some("Codex".into()), body, session_id: s(&["session_id", "thread-id"]), cwd: s(&["cwd"]), transcript_path: None }
+    let state = match s(&["hook_event_name"]).as_deref() {
+        Some("PermissionRequest") => Some("waiting"),
+        Some("Stop") => Some("finished"),
+        Some("UserPromptSubmit") => Some("working"),
+        Some("SessionStart") => Some("idle"),
+        Some(_) => None,
+        None => body.as_ref().map(|_| "finished"),
+    };
+    HookNotice { title: Some("Codex".into()), body, session_id: s(&["session_id", "thread-id"]), cwd: s(&["cwd"]), transcript_path: None, state }
 }
 
 pub fn parse_gemini(payload: &Value) -> HookNotice {
@@ -320,7 +344,13 @@ pub fn parse_gemini(payload: &Value) -> HookNotice {
         Some("Notification") => Some(s(&["message"]).unwrap_or_else(|| "Gemini needs your attention".into())),
         _ => None,
     };
-    HookNotice { title: Some("Gemini CLI".into()), body, session_id: s(&["session_id"]), cwd: s(&["cwd"]), transcript_path: None }
+    let state = match s(&["hook_event_name"]).as_deref() {
+        Some("AfterAgent") => Some("finished"),
+        Some("BeforeAgent") => Some("working"),
+        Some("Notification") => body.as_deref().filter(|b| asks_permission(b) || s(&["notification_type"]).as_deref() == Some("ToolPermission")).map(|_| "waiting"),
+        _ => None,
+    };
+    HookNotice { title: Some("Gemini CLI".into()), body, session_id: s(&["session_id"]), cwd: s(&["cwd"]), transcript_path: None, state }
 }
 
 pub fn parse_copilot(payload: &Value) -> HookNotice {
@@ -340,7 +370,13 @@ pub fn parse_copilot(payload: &Value) -> HookNotice {
             _ => Some(FINISHED.into()),
         }
     };
-    HookNotice { title: Some("Copilot CLI".into()), body, session_id: s(&["sessionId", "session_id"]), cwd: s(&["cwd"]), transcript_path: None }
+    let notification = kind.is_some() || event.as_deref().is_some_and(|e| e.eq_ignore_ascii_case("notification"));
+    let state = match (&body, notification) {
+        (None, _) => None,
+        (Some(_), true) => Some("waiting"),
+        (Some(_), false) => Some("finished"),
+    };
+    HookNotice { title: Some("Copilot CLI".into()), body, session_id: s(&["sessionId", "session_id"]), cwd: s(&["cwd"]), transcript_path: None, state }
 }
 
 pub fn parse_cursor(payload: &Value) -> HookNotice {
@@ -351,7 +387,8 @@ pub fn parse_cursor(payload: &Value) -> HookNotice {
         Some("error") => Some("Stopped with an error".into()),
         _ => Some(FINISHED.into()),
     };
-    HookNotice { title: Some("Cursor".into()), body, session_id: s(&["conversation_id"]), cwd: None, transcript_path: None }
+    let state = body.as_ref().map(|_| "finished");
+    HookNotice { title: Some("Cursor".into()), body, session_id: s(&["conversation_id"]), cwd: None, transcript_path: None, state }
 }
 
 pub fn parse_opencode(payload: &Value) -> HookNotice {
@@ -361,7 +398,12 @@ pub fn parse_opencode(payload: &Value) -> HookNotice {
         Some(t) if t.starts_with("permission.") => Some("OpenCode needs your approval".into()),
         Some(_) => None,
     };
-    HookNotice { title: Some("OpenCode".into()), body, session_id: s(&["sessionID"]), cwd: None, transcript_path: None }
+    let state = match s(&["type"]).as_deref() {
+        Some("session.idle") | None => Some("finished"),
+        Some(t) if t.starts_with("permission.") => Some("waiting"),
+        Some(_) => None,
+    };
+    HookNotice { title: Some("OpenCode".into()), body, session_id: s(&["sessionID"]), cwd: None, transcript_path: None, state }
 }
 
 /// Last assistant text message from a Claude Code transcript JSONL, for richer Stop notifications.
@@ -493,7 +535,13 @@ mod tests {
         let n = parse_claude(&json!({"hook_event_name":"Notification","message":"Claude needs permission to use Bash","session_id":"abc"}));
         assert_eq!(n.body.as_deref(), Some("Claude needs permission to use Bash"));
         assert_eq!(n.session_id.as_deref(), Some("abc"));
+        assert_eq!(n.state, Some("waiting"));
         assert_eq!(parse_claude(&json!({"hook_event_name":"SessionStart","session_id":"abc"})).body, None);
+        assert_eq!(parse_claude(&json!({"hook_event_name":"UserPromptSubmit","session_id":"abc"})).state, Some("working"));
+        let idle = parse_claude(&json!({"hook_event_name":"Notification","message":"Claude is waiting for your input"}));
+        assert_eq!((idle.body.is_some(), idle.state), (true, None));
+        assert_eq!(parse_claude(&json!({"hook_event_name":"Stop"})).state, Some("finished"));
+        assert_eq!(parse_codex(&json!({"hook_event_name":"PermissionRequest"})).state, Some("waiting"));
         let c = parse_codex(&json!({"type":"agent-turn-complete","last-assistant-message":"Done refactoring"}));
         assert_eq!(c.body.as_deref(), Some("Done refactoring"));
         let c = parse_codex(&json!({"hook_event_name":"Stop","session_id":"s1","last_assistant_message":"All green"}));

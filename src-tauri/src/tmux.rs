@@ -101,6 +101,7 @@ pub fn state(app: &AppHandle) -> Value {
                                 PaneKind::Terminal { profile, command, .. } => (profile.clone(), command.clone()),
                                 PaneKind::Browser { url } => ("browser".into(), Some(url.clone())),
                                 PaneKind::Media { path } => ("media".into(), Some(path.clone())),
+                                PaneKind::Diff { root } => ("diff".into(), Some(root.clone())),
                             };
                             Some(json!({
                                 "id": id,

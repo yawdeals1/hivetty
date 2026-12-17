@@ -122,6 +122,7 @@ impl PtyEvents for Events {
                         if let Some(p) = m.panes.get_mut(&pane) {
                             p.running = false;
                             p.last_exit = exit_code;
+                            crate::agents::on_command_finished(p);
                             changed = true;
                         }
                     }
@@ -183,15 +184,16 @@ pub fn emit_state(app: &AppHandle) {
 pub fn deliver_notification(app: &AppHandle, pane: PaneId, title: Option<String>, body: String) -> Option<hivetty_core::model::Notification> {
     let st = app.state::<AppState>();
     let focused = st.focused.load(Ordering::Relaxed);
-    let (n, ws_name) = {
+    let (n, ws_name, approve) = {
         let mut m = st.model.lock();
         let n = m.notify(pane, title, body, now_ms(), focused)?;
         let ws_name = m.ws_index(n.workspace).map(|i| m.workspaces[i].name.clone()).unwrap_or_default();
-        (n, ws_name)
+        let approve = m.panes.get(&pane).and_then(|p| p.status.as_ref()).is_some_and(|s| s.state == hivetty_core::model::AgentState::Waiting);
+        (n, ws_name, approve)
     };
     let _ = app.emit("notification", &n);
     if !n.read {
-        crate::notify_os::toast(app, &n, &ws_name, focused);
+        crate::notify_os::toast(app, &n, &ws_name, focused, approve);
         if st.config.lock().config.terminal.attention_sound {
             crate::notify_os::attention_sound();
         }
@@ -224,6 +226,7 @@ pub fn start_pane(app: &AppHandle, pane: PaneId) -> anyhow::Result<()> {
             crate::files::allow_media(app, &path);
             return Ok(());
         }
+        PaneKind::Diff { .. } => return Ok(()),
     };
     let mut env = vec![
         (protocol::ENV_PIPE.to_string(), st.pipe_name.clone()),

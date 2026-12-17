@@ -16,6 +16,25 @@ you when one of them needs you, and it can keep their shells running after you c
 - **Agent notifications.** Hooks for six coding agents send a notification and play a chime
   when a pane you aren't looking at needs attention. `hivetty jump` takes you to the most recent
   unread one.
+- **Agent status board** (Ctrl+Shift+A). Every agent in one grid: working, waiting for
+  approval, finished or idle, with elapsed time, branch, last message and token use. The
+  sidebar shows the same states per workspace.
+- **Answer permission prompts without switching.** When an agent asks for approval, the toast,
+  the "Needs you" menu and the board offer Allow / Always / Deny. They send the agent's own keys
+  (`1` / `2` / Esc for Claude Code, `y` / `a` / Esc for Codex) to that pane.
+- **One-click agent worktrees** (Ctrl+Alt+Shift+N). "New agent workspace" creates a branch and
+  a git worktree next to the repository (`<repo>.worktrees\<branch>`), opens a workspace there
+  and starts Claude Code or Codex. Parallel agents never edit each other's checkout. "Remove
+  worktree…" closes it and deletes the folder (and the branch, if you choose). It warns about
+  uncommitted changes and unmerged commits first.
+- **Diff review pane** (Ctrl+Shift+G). Shows the working-tree diff and updates as the agent
+  edits. Stage, unstage or revert per hunk or per file, or send a hunk to the agent with a
+  comment. The header also shows the project's lines of code by language.
+- **Token and cost usage.** Read from Claude Code and Codex logs, per session and per workspace
+  in the sidebar, and per account (current 5-hour block, today, 7 days) on the board. Codex
+  plan limits show as a percentage of each window. Cost is an estimate at API list prices.
+- **Broadcast input** (Ctrl+Shift+M). Type once and send it to the panes you pick, for example
+  "run the tests" to five agents.
 - **Persistent sessions.** A detached session host (`hivetty-host`) owns the ConPTYs, so shells
   and agents keep running after the app closes. On the next launch Hivetty reattaches and
   replays the output you missed.

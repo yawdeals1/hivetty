@@ -10,7 +10,112 @@ export type LayoutNode =
 export type PaneKind =
   | { type: "terminal"; profile: string; cwd?: string; command?: string }
   | { type: "browser"; url: string }
-  | { type: "media"; path: string };
+  | { type: "media"; path: string }
+  | { type: "diff"; root: string };
+
+export type AgentState = "working" | "waiting" | "finished" | "idle";
+
+/** What the coding agent in a pane is doing (from its hooks). */
+export interface AgentStatus {
+  agent: string;
+  state: AgentState;
+  /** unix ms when this state began */
+  since: number;
+  message?: string;
+}
+
+export interface WorktreeInfo {
+  repo: string;
+  path: string;
+  branch: string;
+  base?: string;
+  agent?: string;
+}
+
+export interface Tokens {
+  input: number;
+  output: number;
+  cache_write: number;
+  cache_read: number;
+  cost: number;
+  unpriced: boolean;
+  messages: number;
+}
+
+export interface RateLimit {
+  label: string;
+  used_percent: number;
+  window_minutes: number | null;
+  resets_at: number | null;
+}
+
+export interface AccountUsage {
+  tool: AccountTool;
+  id: string;
+  name: string;
+  block: Tokens;
+  block_resets: number | null;
+  today: Tokens;
+  week: Tokens;
+  limits: RateLimit[];
+}
+
+export interface UsageSummary {
+  panes: Record<Id, Tokens>;
+  accounts: AccountUsage[];
+  at: number;
+}
+
+export interface DiffHunk {
+  header: string;
+  old_start: number;
+  new_start: number;
+  lines: string[];
+}
+
+export interface FileDiff {
+  path: string;
+  old_path?: string;
+  status: "modified" | "added" | "deleted" | "renamed" | "untracked";
+  binary: boolean;
+  additions: number;
+  deletions: number;
+  hunks: DiffHunk[];
+}
+
+export interface RepoDiff {
+  root: string;
+  branch: string;
+  sig: string;
+  unstaged: FileDiff[];
+  staged: FileDiff[];
+  untracked: FileDiff[];
+}
+
+export interface Loc {
+  root: string;
+  total: number;
+  files: number;
+  languages: [string, number, number][];
+}
+
+export interface WorktreeSuggestion {
+  repo: string;
+  name: string;
+  branch: string;
+  base: string;
+  branches: string[];
+}
+
+export interface WorktreeState {
+  path: string;
+  branch: string;
+  exists: boolean;
+  changed: number;
+  commits: number;
+  merged: boolean;
+  main_branch: string;
+}
 
 export interface Pane {
   id: Id;
@@ -28,6 +133,7 @@ export interface Pane {
   ports?: number[];
   /** Restored with a recorded agent session that can be resumed. */
   resumable?: boolean;
+  status?: AgentStatus;
 }
 
 export interface PrInfo {
@@ -68,6 +174,8 @@ export interface Workspace {
   folder?: string;
   /** account id per tool ("claude" | "codex") for new terminals; "default" = the tool's own login */
   accounts?: Record<string, string>;
+  /** agent workspace on its own git worktree */
+  worktree?: WorktreeInfo;
 }
 
 export type AccountTool = "claude" | "codex";

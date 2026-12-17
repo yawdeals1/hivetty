@@ -16,12 +16,22 @@ import { NotificationPanel } from "./components/NotificationPanel";
 import { FilesPanel } from "./components/FilesPanel";
 import { CommandPalette, FindBar, RenameDialog } from "./components/Overlays";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { BroadcastBar } from "./components/BroadcastBar";
 import { exitFullscreen, pageFullscreen } from "./lib/fullscreen";
 import { applyUiTheme, pickUiTheme } from "./lib/uithemes";
 import type { ConfigState, Id, Info, Model, PaneStatus, UpdateStatus } from "./types";
 // Rarely opened: loaded on first use to keep startup lean.
 const Settings = lazy(() => import("./components/Settings").then((m) => ({ default: m.Settings })));
 const FindInFiles = lazy(() => import("./components/FindInFiles").then((m) => ({ default: m.FindInFiles })));
+const AgentBoard = lazy(() => import("./components/AgentBoard").then((m) => ({ default: m.AgentBoard })));
+const NewAgentDialog = lazy(() => import("./components/AgentDialogs").then((m) => ({ default: m.NewAgentDialog })));
+const RemoveWorktreeDialog = lazy(() => import("./components/AgentDialogs").then((m) => ({ default: m.RemoveWorktreeDialog })));
+
+const USAGE_POLL_MS = 15_000;
+function pollUsage() {
+  if (document.hidden) return;
+  api.usageSummary().then((u) => useStore.getState().set({ usage: u })).catch(() => {});
+}
 
 /** ms after navigation start when the app bundle began executing (startup timing) */
 const SCRIPT_START = performance.now();
@@ -73,6 +83,7 @@ export default function App() {
   const notificationsOpen = useStore((s) => s.notificationsOpen);
   const filesOpen = useStore((s) => s.filesOpen);
   const overlay = useStore((s) => s.overlay);
+  const broadcastOpen = useStore((s) => s.broadcast.open);
   const configError = useStore((s) => s.config?.error ?? null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const ws = activeWorkspace(model);
@@ -123,6 +134,8 @@ export default function App() {
       }),
     ];
     const timer = setInterval(() => void flushScrollback(), SCROLLBACK_FLUSH_MS);
+    const usageTimer = setInterval(pollUsage, USAGE_POLL_MS);
+    setTimeout(pollUsage, 6000);
     // Moving to a monitor with another scale changes cell sizes without resizing any element.
     let dprQuery: MediaQueryList | null = null;
     const onDpr = () => {
@@ -151,6 +164,7 @@ export default function App() {
     window.addEventListener("keydown", onKey, true);
     return () => {
       clearInterval(timer);
+      clearInterval(usageTimer);
       dprQuery?.removeEventListener("change", onDpr);
       window.removeEventListener("keydown", onKey, true);
       un.forEach((p) => p.then((f) => f()));
@@ -216,6 +230,7 @@ export default function App() {
           )}
           {overlay === "find" && <FindBar />}
         </div>
+        {broadcastOpen && <BroadcastBar />}
       </main>
       {notificationsOpen && <NotificationPanel />}
       {overlay === "palette" && <CommandPalette />}
@@ -223,6 +238,9 @@ export default function App() {
       <Suspense fallback={null}>
         {overlay === "settings" && <Settings />}
         {overlay === "findFiles" && <FindInFiles />}
+        {overlay === "board" && <AgentBoard />}
+        {overlay === "newAgent" && <NewAgentDialog />}
+        {overlay === "removeWorktree" && <RemoveWorktreeDialog />}
       </Suspense>
       <Announcer />
     </div>

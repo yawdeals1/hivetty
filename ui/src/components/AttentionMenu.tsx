@@ -12,6 +12,8 @@ interface Item {
   body: string;
   ts: number | null;
   count: number;
+  /** the agent is asking for permission: answer from here */
+  waiting: boolean;
 }
 
 function ago(ts: number) {
@@ -34,11 +36,17 @@ function sessionsNeedingYou(m: Model): Item[] {
   for (const n of m.notifications) {
     if (n.read || !where.has(n.pane)) continue;
     const prev = byPane.get(n.pane);
-    byPane.set(n.pane, { pane: n.pane, ...where.get(n.pane)!, title: n.title, body: n.body, ts: n.ts, count: (prev?.count ?? 0) + 1 });
+    byPane.set(n.pane, { pane: n.pane, ...where.get(n.pane)!, title: n.title, body: n.body, ts: n.ts, count: (prev?.count ?? 0) + 1, waiting: false });
+  }
+  // an agent waiting for approval needs you even after its notification was seen
+  for (const [id, p] of Object.entries(m.panes)) {
+    if (p.status?.state !== "waiting" || !where.has(id)) continue;
+    const prev = byPane.get(id);
+    byPane.set(id, prev ? { ...prev, waiting: true } : { pane: id, ...where.get(id)!, title: null, body: p.status.message ?? "Needs your approval", ts: p.status.since, count: 1, waiting: true });
   }
   // a bell (no notification) also marks a pane
   for (const [id, p] of Object.entries(m.panes)) {
-    if (p.unread && !byPane.has(id) && where.has(id)) byPane.set(id, { pane: id, ...where.get(id)!, title: null, body: "Terminal bell", ts: null, count: 1 });
+    if (p.unread && !byPane.has(id) && where.has(id)) byPane.set(id, { pane: id, ...where.get(id)!, title: null, body: "Terminal bell", ts: null, count: 1, waiting: false });
   }
   return [...byPane.values()].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
 }
@@ -149,7 +157,8 @@ export function AttentionMenu() {
           ) : (
             <div className="att-list">
               {items.map((it) => (
-                <button key={it.pane} className="att-item" onClick={() => go(it.pane)}>
+                <div key={it.pane} className={`att-entry ${it.waiting ? "waiting" : ""}`}>
+                <button className="att-item" onClick={() => go(it.pane)}>
                   <span className="att-row">
                     <span className="att-where">
                       {it.workspace} <span className="att-sep">›</span> {it.tab}
@@ -162,6 +171,14 @@ export function AttentionMenu() {
                     {it.count > 1 && <span className="att-more"> +{it.count - 1}</span>}
                   </span>
                 </button>
+                {it.waiting && (
+                  <div className="att-answer" role="group" aria-label="Answer without switching">
+                    <button className="primary" title="Approve once (sends 1)" onClick={() => api.agentAnswer(it.pane, "allow")}>Allow</button>
+                    <button title="Approve and don't ask again (sends 2)" onClick={() => api.agentAnswer(it.pane, "always")}>Always</button>
+                    <button className="danger" title="Decline (sends Esc)" onClick={() => api.agentAnswer(it.pane, "deny")}>Deny</button>
+                  </div>
+                )}
+                </div>
               ))}
             </div>
           )}

@@ -23,7 +23,8 @@ export function TerminalPane({ pane, focused, multi }: { pane: Pane; focused: bo
     if (focused && !overlay) focusTerminal(pane.id);
   }, [focused, overlay, pane.id]);
 
-  const cls = ["pane", "terminal-pane", focused && multi ? "focused" : "", pane.unread ? "unread" : "", flash ? "flash" : ""].join(" ");
+  const broadcast = useStore((s) => s.broadcast.open && s.broadcast.panes.includes(pane.id));
+  const cls = ["pane", "terminal-pane", focused && multi ? "focused" : "", pane.unread ? "unread" : "", flash ? "flash" : "", broadcast ? "broadcast-target" : ""].join(" ");
 
   return (
     <div

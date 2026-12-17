@@ -147,7 +147,7 @@ pub fn dispatch(app: &AppHandle, method: &str, params: Value) -> RpcResult {
                             "focused": s.focused,
                             "panes": s.root.panes().iter().filter_map(|p| m.panes.get(p)).map(|p| json!({
                                 "id": p.id, "num": nums.pane(p.id), "title": p.title, "cwd": p.cwd, "kind": p.kind,
-                                "unread": p.unread, "running": p.running, "exited": p.exited, "git": p.git, "ports": p.ports, "agent": p.agent,
+                                "unread": p.unread, "running": p.running, "exited": p.exited, "git": p.git, "ports": p.ports, "agent": p.agent, "status": p.status,
                             })).collect::<Vec<_>>(),
                         })).collect::<Vec<_>>(),
                     })
@@ -184,6 +184,128 @@ pub fn dispatch(app: &AppHandle, method: &str, params: Value) -> RpcResult {
             emit_state(app);
             Ok(json!({ "ok": true }))
         }
+
+        // From agent hooks: what the agent in a pane is doing now.
+        "agent.status" => {
+            #[derive(Deserialize)]
+            struct P {
+                pane: Option<PaneId>,
+                agent: String,
+                state: String,
+                message: Option<String>,
+            }
+            let a: P = p(params)?;
+            let pane = resolve_pane(&st, a.pane)?;
+            let state = crate::agents::parse_state(&a.state).ok_or((codes::INVALID_PARAMS, format!("unknown state {}", a.state)))?;
+            crate::agents::set_status(app, pane, &a.agent, state, a.message);
+            Ok(json!({ "ok": true }))
+        }
+
+        // Answer an agent's permission prompt: choice = allow | always | deny.
+        "agent.answer" => {
+            #[derive(Deserialize)]
+            struct P {
+                pane: Option<PaneId>,
+                choice: String,
+            }
+            let a: P = p(params)?;
+            let pane = resolve_pane(&st, a.pane)?;
+            crate::agents::answer(app, pane, &a.choice).map_err(bad)?;
+            Ok(json!({ "ok": true }))
+        }
+
+        // Type the same text into several panes (Enter after it unless submit = false).
+        "broadcast" => {
+            #[derive(Deserialize)]
+            struct P {
+                panes: Vec<PaneId>,
+                text: String,
+                #[serde(default = "yes_submit")]
+                submit: bool,
+            }
+            fn yes_submit() -> bool {
+                true
+            }
+            let a: P = p(params)?;
+            let n = crate::agents::broadcast(app, &a.panes, &a.text, a.submit);
+            Ok(json!({ "sent": n }))
+        }
+
+        // New agent workspace on its own git worktree and branch.
+        "worktree.new" => {
+            #[derive(Deserialize)]
+            struct P {
+                dir: Option<String>,
+                pane: Option<PaneId>,
+                branch: Option<String>,
+                base: Option<String>,
+                #[serde(default)]
+                agent: String,
+            }
+            let a: P = p(params)?;
+            let near = resolve_pane(&st, a.pane).ok();
+            let dir = a.dir.or_else(|| near.and_then(|p| st.model.lock().panes.get(&p).and_then(|p| p.local_cwd.clone()))).ok_or((codes::INVALID_PARAMS, "dir required".to_string()))?;
+            let branch = match a.branch {
+                Some(b) => b,
+                None => crate::worktree::suggest(&dir, &a.agent).map_err(bad)?.branch,
+            };
+            let source = near.and_then(|p| st.model.lock().workspace_of(p).map(|w| w.id));
+            let (ws, pane) = crate::worktree::create(app, &dir, &branch, a.base.as_deref(), &a.agent, source).map_err(bad)?;
+            Ok(json!({ "workspace": ws, "pane": pane, "branch": branch }))
+        }
+
+        "worktree.state" => {
+            let t: Target = p(params)?;
+            let ws = resolve_ws(&st, t.workspace.as_deref())?;
+            Ok(serde_json::to_value(crate::worktree::state(app, ws).map_err(bad)?).unwrap_or_default())
+        }
+
+        "worktree.remove" => {
+            #[derive(Deserialize)]
+            struct P {
+                workspace: Option<String>,
+                #[serde(default)]
+                delete_branch: bool,
+                #[serde(default)]
+                force: bool,
+            }
+            let a: P = p(params)?;
+            let ws = resolve_ws(&st, a.workspace.as_deref())?;
+            crate::worktree::remove(app, ws, a.delete_branch, a.force).map_err(|e| (codes::INVALID_PARAMS, format!("{e:#}")))?;
+            Ok(json!({ "ok": true }))
+        }
+
+        "diff.open" => {
+            #[derive(Deserialize, Default)]
+            #[serde(default)]
+            struct P {
+                dir: Option<String>,
+                pane: Option<PaneId>,
+            }
+            let a: P = p(params)?;
+            let pane = crate::commands::open_diff(app, a.dir, a.pane).map_err(bad)?;
+            Ok(json!({ "pane": pane }))
+        }
+
+        "diff" => {
+            #[derive(Deserialize)]
+            struct P {
+                dir: String,
+            }
+            let a: P = p(params)?;
+            Ok(serde_json::to_value(crate::review::diff(&a.dir).map_err(bad)?).unwrap_or_default())
+        }
+
+        "loc" => {
+            #[derive(Deserialize)]
+            struct P {
+                dir: String,
+            }
+            let a: P = p(params)?;
+            Ok(serde_json::to_value(crate::review::loc(&a.dir).map_err(bad)?).unwrap_or_default())
+        }
+
+        "usage" => Ok(serde_json::to_value(crate::usage::summary(app)).unwrap_or_default()),
 
         "workspace.new" => {
             #[derive(Deserialize, Default)]

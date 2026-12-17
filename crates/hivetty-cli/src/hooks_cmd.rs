@@ -297,6 +297,10 @@ pub fn from_hook(agent: Agent, pane: Option<String>) -> Result<()> {
     if let (Some(sid), Agent::Claude | Agent::Codex) = (&n.session_id, agent) {
         let _ = c.call("agent.session", json!({ "pane": pane, "agent": agent.id(), "session_id": sid }));
     }
+    // Before the notification, so a permission toast knows to offer Allow / Deny.
+    if let Some(state) = n.state {
+        let _ = c.call("agent.status", json!({ "pane": pane, "agent": agent.id(), "state": state, "message": n.body }));
+    }
     if let Some(body) = n.body {
         c.call("notify", json!({ "pane": pane, "title": n.title, "body": body }))?;
     }

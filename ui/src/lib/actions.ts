@@ -4,6 +4,7 @@ import { clearScrollback, setFontSize } from "./terminals";
 import { toggleBrowserFullscreen } from "./fullscreen";
 import { openFolder } from "./files";
 import type { CustomCommand, Dir } from "../types";
+import { openBroadcast, openDiff, openNewAgent, openRemoveWorktree } from "./agents";
 
 export interface Action {
   id: string;
@@ -153,6 +154,40 @@ export function buildActions(): Action[] {
         if (p?.agent) return api.resumeAgent(p.id);
       },
     },
+    { id: "agents.board", title: "Agent Status Board", detail: "every agent: state, branch, last message, usage", run: () => st().set({ overlay: st().overlay === "board" ? null : "board" }) },
+    { id: "agents.newWorkspace", title: "New Agent Workspace…", detail: "git worktree + branch + claude/codex", run: () => openNewAgent() },
+    {
+      id: "agents.removeWorktree",
+      title: "Remove This Agent Worktree…",
+      run: () => {
+        const w = activeWorkspace(st().model);
+        if (w?.worktree) openRemoveWorktree(w.id);
+      },
+    },
+    { id: "diff.open", title: "Review Changes (Diff Pane)", detail: "working-tree diff: stage, revert, send to agent", run: () => openDiff(undefined, focusedPane(st().model)?.id) },
+    {
+      id: "broadcast.toggle",
+      title: "Broadcast Input to Panes",
+      detail: "type once, send to several terminals",
+      run: () => (st().broadcast.open ? st().set({ broadcast: { ...st().broadcast, open: false } }) : openBroadcast()),
+    },
+    {
+      id: "agents.allow",
+      title: "Approve Agent Permission Prompt",
+      detail: "the session that's waiting, without switching to it",
+      run: () => {
+        const p = waitingPane();
+        if (p) return api.agentAnswer(p, "allow");
+      },
+    },
+    {
+      id: "agents.deny",
+      title: "Decline Agent Permission Prompt",
+      run: () => {
+        const p = waitingPane();
+        if (p) return api.agentAnswer(p, "deny");
+      },
+    },
     { id: "terminal.clear", title: "Clear Scrollback", run: () => { const p = focusedPane(st().model); if (p) clearScrollback(p.id); } },
     { id: "font.increase", title: "Increase Font Size", run: () => font(1) },
     { id: "font.decrease", title: "Decrease Font Size", run: () => font(-1) },
@@ -176,6 +211,14 @@ export function buildActions(): Action[] {
     list.push({ id: `profile.split.${p.id}`, title: `Split Right: ${p.name}`, run: () => api.split("right", { profile: p.id }) });
   }
   return list;
+}
+
+/** The pane whose agent asked for permission most recently. */
+function waitingPane() {
+  const m = st().model;
+  const waiting = Object.values(m.panes).filter((p) => p.status?.state === "waiting");
+  waiting.sort((a, b) => (b.status?.since ?? 0) - (a.status?.since ?? 0));
+  return waiting[0]?.id;
 }
 
 function gotoSurface(index: number) {
