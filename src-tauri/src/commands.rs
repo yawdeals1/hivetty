@@ -761,6 +761,24 @@ pub fn usage_summary(app: AppHandle) -> crate::usage::Summary {
     crate::usage::summary(&app)
 }
 
+/// Tokens per account per day for the last `days` days.
+#[tauri::command(async)]
+pub fn usage_history(app: AppHandle, days: u32) -> crate::usage::History {
+    crate::usage::history(&app, days)
+}
+
+/// Accounts out of their plan limit right now, and where work goes meanwhile.
+#[tauri::command(async)]
+pub fn routing_status(app: AppHandle) -> crate::routing::Status {
+    crate::routing::status(&app)
+}
+
+/// Treat an account as available again before its limit's reset time.
+#[tauri::command(async)]
+pub fn routing_clear(app: AppHandle, tool: String, id: String) {
+    crate::routing::clear(&app, &tool, &id)
+}
+
 // ---- agent worktrees ----
 
 #[tauri::command(async)]

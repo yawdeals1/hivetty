@@ -307,6 +307,18 @@ pub fn dispatch(app: &AppHandle, method: &str, params: Value) -> RpcResult {
 
         "usage" => Ok(serde_json::to_value(crate::usage::summary(app)).unwrap_or_default()),
 
+        "usage.history" => {
+            #[derive(Deserialize, Default)]
+            #[serde(default)]
+            struct P {
+                days: Option<u32>,
+            }
+            let a: P = p(params)?;
+            Ok(serde_json::to_value(crate::usage::history(app, a.days.unwrap_or(14))).unwrap_or_default())
+        }
+
+        "routing" => Ok(serde_json::to_value(crate::routing::status(app)).unwrap_or_default()),
+
         "record.start" => {
             #[derive(Deserialize, Default)]
             #[serde(default)]

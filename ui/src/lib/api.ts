@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { CapturedTemplate, Loc, OnboardingStatus, RepoDiff, UsageSummary, WorkspaceTemplate, WorktreeState, WorktreeSuggestion } from "../types";
+import type { CapturedTemplate, Loc, OnboardingStatus, RepoDiff, RoutingStatus, UsageHistory, UsageSummary, WorkspaceTemplate, WorktreeState, WorktreeSuggestion } from "../types";
 import type { Account, AccountStatus, AgentImage, AccountTool, BrowserProfile, FsEntry, FsStat, ConfigState, CustomCommand, Dir, FindMessage, FindOpts, Prompt, HostStatus, Id, ImportReport, Info, Model, Theme, UpdateStatus } from "../types";
 
 export const api = {
@@ -117,6 +117,9 @@ export const api = {
   ptyPaste: (pane: Id, text: string, submit: boolean) => invoke("pty_paste", { pane, text, submit }),
   ptyBroadcast: (panes: Id[], text: string, submit: boolean) => invoke<number>("pty_broadcast", { panes, text, submit }),
   usageSummary: () => invoke<UsageSummary>("usage_summary"),
+  usageHistory: (days: number) => invoke<UsageHistory>("usage_history", { days }),
+  routingStatus: () => invoke<RoutingStatus>("routing_status"),
+  routingClear: (tool: string, id: string) => invoke<void>("routing_clear", { tool, id }),
   worktreeSuggest: (dir: string, agent: string) => invoke<WorktreeSuggestion>("worktree_suggest", { dir, agent }),
   worktreeCreate: (opts: { dir: string; branch: string; base?: string; agent: string; source?: Id }) => invoke<[Id, Id]>("worktree_create", opts),
   worktreeState: (workspace: Id) => invoke<WorktreeState>("worktree_state", { workspace }),

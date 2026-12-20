@@ -58,6 +58,45 @@ export interface AccountUsage {
   today: Tokens;
   week: Tokens;
   limits: RateLimit[];
+  /** Out of its plan limit until then (routing moved work elsewhere). */
+  limited_until: number | null;
+  /** Name of the account used instead meanwhile. */
+  routed_to: string | null;
+}
+
+export interface DayUsage {
+  date: string;
+  start: number;
+  /** "tool:id" -> totals that day */
+  accounts: Record<string, Tokens>;
+}
+
+export interface HistoryAccount {
+  key: string;
+  tool: AccountTool;
+  id: string;
+  name: string;
+}
+
+export interface UsageHistory {
+  days: DayUsage[];
+  accounts: HistoryAccount[];
+  at: number;
+}
+
+export interface RoutingLimit {
+  tool: AccountTool;
+  id: string;
+  name: string;
+  until: number;
+  kind: string;
+  routed_to: string | null;
+}
+
+export interface RoutingStatus {
+  enabled: boolean;
+  limits: RoutingLimit[];
+  moved: number;
 }
 
 export interface UsageSummary {
@@ -351,7 +390,13 @@ export interface Config {
   prompts: Prompt[];
   window: { global_hotkey?: string; hotkey_minimizes: boolean };
   updates: { channel: "stable" | "nightly"; check: boolean; endpoint?: string };
-  accounts: { claude: Account[]; codex: Account[]; default_claude?: string; default_codex?: string };
+  accounts: {
+    claude: Account[];
+    codex: Account[];
+    default_claude?: string;
+    default_codex?: string;
+    routing: { enabled: boolean; move_sessions: boolean; move_back: boolean; resume_prompt: string };
+  };
 }
 
 export interface NotifyEvents {

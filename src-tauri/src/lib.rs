@@ -21,6 +21,7 @@ mod project;
 mod pty;
 mod remote;
 mod review;
+mod routing;
 mod rpc;
 mod session;
 mod shell_integration;
@@ -75,6 +76,7 @@ pub fn run() {
             accounts::ensure_hooks(&handle);
             agents::init_toasts(&handle);
             usage::warm(handle.clone());
+            routing::start(handle.clone());
             // Restoring spawns shells (and maybe browser webviews), which takes a while. Do it off
             // the main thread: the UI's page is served from the main thread, so blocking it here
             // delays the first frame. get_state waits for this to finish.
@@ -230,6 +232,9 @@ pub fn run() {
             commands::pty_paste,
             commands::pty_broadcast,
             commands::usage_summary,
+            commands::usage_history,
+            commands::routing_status,
+            commands::routing_clear,
             commands::worktree_suggest,
             commands::worktree_create,
             commands::worktree_state,

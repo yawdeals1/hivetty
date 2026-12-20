@@ -193,7 +193,13 @@
       "$ref": "#/$defs/AccountsConfig",
       "default": {
         "claude": [],
-        "codex": []
+        "codex": [],
+        "routing": {
+          "enabled": true,
+          "move_sessions": true,
+          "move_back": true,
+          "resume_prompt": "continue"
+        }
       }
     }
   },
@@ -936,6 +942,16 @@
             "string",
             "null"
           ]
+        },
+        "routing": {
+          "description": "When an account hits its plan limit, move to another signed-in account until it resets.",
+          "$ref": "#/$defs/RoutingConfig",
+          "default": {
+            "enabled": true,
+            "move_sessions": true,
+            "move_back": true,
+            "resume_prompt": "continue"
+          }
         }
       }
     },
@@ -962,6 +978,32 @@
         "id",
         "name"
       ]
+    },
+    "RoutingConfig": {
+      "description": "Account routing: what happens when a Claude Code or Codex account hits its usage limit.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Route new agent sessions to another signed-in account while one is limited. Everything\ngoes back to the usual accounts once the limit resets.",
+          "type": "boolean",
+          "default": true
+        },
+        "move_sessions": {
+          "description": "Also move the session that hit the limit: its conversation is copied to the other\naccount and resumed there.",
+          "type": "boolean",
+          "default": true
+        },
+        "move_back": {
+          "description": "After the limit resets, move moved sessions back once they are idle.",
+          "type": "boolean",
+          "default": true
+        },
+        "resume_prompt": {
+          "description": "Prompt sent to a moved session so it carries on (empty: resume without a prompt).",
+          "type": "string",
+          "default": "continue"
+        }
+      }
     }
   }
 }

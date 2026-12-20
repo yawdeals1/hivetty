@@ -27,7 +27,7 @@ pub fn env_var(tool: &str) -> &'static str {
     }
 }
 
-fn label(tool: &str) -> &'static str {
+pub fn label(tool: &str) -> &'static str {
     match tool {
         "codex" => "Codex",
         _ => "Claude Code",
@@ -53,19 +53,58 @@ pub fn dir_of(tool: &str, a: &Account) -> PathBuf {
     }
 }
 
-/// CLAUDE_CONFIG_DIR / CODEX_HOME for new terminals in `ws` (empty when it uses default logins).
-pub fn env_for(app: &AppHandle, ws: Option<WorkspaceId>) -> Vec<(String, String)> {
+/// The account id new terminals in `ws` would use for `tool` before routing: the workspace's
+/// pick, else the settings default ("default" = the tool's own login).
+pub fn preferred(app: &AppHandle, ws: Option<WorkspaceId>, tool: &str) -> String {
     let st = app.state::<AppState>();
-    let picks = ws.and_then(|w| {
+    let pick = ws.and_then(|w| {
         let m = st.model.lock();
-        m.ws_index(w).map(|i| m.workspaces[i].accounts.clone())
+        m.ws_index(w).and_then(|i| m.workspaces[i].accounts.get(tool).cloned())
     });
     let cfg = st.config.lock().config.accounts.clone();
+    cfg.effective(tool, pick.as_deref()).map(|a| a.id.clone()).unwrap_or_else(|| DEFAULT_ACCOUNT.to_string())
+}
+
+/// The account new terminals in `ws` use for `tool` now: the preferred one, unless it is out of
+/// its plan limit and routing picked another.
+pub fn resolved(app: &AppHandle, ws: Option<WorkspaceId>, tool: &str) -> String {
+    crate::routing::route(app, tool, &preferred(app, ws, tool))
+}
+
+/// Config folder of an account id (the tool's own folder for "default").
+pub fn dir_of_id(app: &AppHandle, tool: &str, id: &str) -> Option<PathBuf> {
+    if id == DEFAULT_ACCOUNT {
+        return Some(default_dir(tool));
+    }
+    let cfg = app.state::<AppState>().config.lock().config.accounts.clone();
+    cfg.list(tool).iter().find(|a| a.id == id).map(|a| dir_of(tool, a))
+}
+
+/// Display name of an account id.
+pub fn name_of(app: &AppHandle, tool: &str, id: &str) -> String {
+    if id == DEFAULT_ACCOUNT {
+        return format!("{} login", label(tool));
+    }
+    let cfg = app.state::<AppState>().config.lock().config.accounts.clone();
+    cfg.list(tool).iter().find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_else(|| id.to_string())
+}
+
+/// Whether an account has a login (routing only moves work to signed-in accounts).
+pub fn signed_in(app: &AppHandle, tool: &str, id: &str) -> bool {
+    match dir_of_id(app, tool, id) {
+        Some(dir) => login_state(tool, &dir, id == DEFAULT_ACCOUNT).0,
+        None => false,
+    }
+}
+
+/// CLAUDE_CONFIG_DIR / CODEX_HOME for new terminals in `ws` (empty when it uses default logins).
+pub fn env_for(app: &AppHandle, ws: Option<WorkspaceId>) -> Vec<(String, String)> {
+    let cfg = app.state::<AppState>().config.lock().config.accounts.clone();
     ACCOUNT_TOOLS
         .iter()
         .filter_map(|tool| {
-            let pick = picks.as_ref().and_then(|p| p.get(*tool)).map(String::as_str);
-            let a = cfg.effective(tool, pick)?;
+            let id = resolved(app, ws, tool);
+            let a = cfg.list(tool).iter().find(|a| a.id == id)?;
             Some((env_var(tool).to_string(), dir_of(tool, a).display().to_string()))
         })
         .collect()

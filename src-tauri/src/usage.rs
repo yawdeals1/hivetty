@@ -9,13 +9,20 @@
 //! Totals are given per pane (its current agent session) and per account (rolling windows).
 //! Cost is an estimate at Anthropic API list prices; on a subscription nothing is billed per
 //! token, but it shows relative spend. Codex has no price table here (tokens only).
+//!
+//! Also read from the logs: when an account hits its plan limit (Claude writes a synthetic
+//! "usage_limit_reached" message with the reset time; Codex reports a window at 100%), which
+//! drives account routing (`routing.rs`). A session moved to another account has its transcript
+//! copied there; the copied part is remembered (`foreign`) so it still counts for the account
+//! that ran it, never twice. Daily totals are kept in `<data>/usage-history.json`, so history
+//! outlives the agents' own transcript cleanup.
 
 use crate::app::{now_ms, AppState};
 use hivetty_core::layout::PaneId;
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -29,7 +36,8 @@ const BLOCK: u64 = 5 * HOUR;
 /// How far back account totals look.
 const HORIZON: u64 = 7 * DAY;
 
-#[derive(Serialize, Clone, Copy, Default, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Default, Debug, PartialEq)]
+#[serde(default)]
 pub struct Tokens {
     pub input: u64,
     pub output: u64,
@@ -59,6 +67,8 @@ impl Tokens {
 #[derive(Clone, Debug, PartialEq)]
 struct Msg {
     ts: u64,
+    /// Byte offset of the line in its file (to tell copied lines apart).
+    at: u64,
     input: u64,
     output: u64,
     cw5: u64,
@@ -151,6 +161,20 @@ pub struct RateLimit {
     pub resets_at: Option<u64>,
 }
 
+/// An account ran into its plan limit.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct LimitHit {
+    /// When it happened (unix millis).
+    pub ts: u64,
+    /// When the limit resets (unix millis).
+    pub until: u64,
+    /// "five_hour", "seven_day", "5h", "weekly", ...
+    pub kind: String,
+    /// Byte offset of the line in its file.
+    #[serde(skip)]
+    pub at: u64,
+}
+
 #[derive(Default)]
 struct FileIndex {
     offset: u64,
@@ -159,6 +183,8 @@ struct FileIndex {
     /// Codex: model from the latest turn_context, and the latest rate limits seen.
     model: String,
     limits: Option<(u64, Vec<RateLimit>)>,
+    /// The newest limit hit in this file.
+    limit: Option<LimitHit>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -220,6 +246,10 @@ impl FileIndex {
         let Some(us) = msg.get("usage") else { return };
         let model = msg.get("model").and_then(Value::as_str).unwrap_or("");
         if model == "<synthetic>" {
+            let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_ts).unwrap_or(0);
+            if let Some(hit) = claude_limit(&v, ts, at) {
+                self.note_limit(hit);
+            }
             return;
         }
         let cc = us.get("cache_creation");
@@ -230,13 +260,20 @@ impl FileIndex {
         let (input, output, cr) = (u(us, "input_tokens"), u(us, "output_tokens"), u(us, "cache_read_input_tokens"));
         let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_ts).unwrap_or(0);
         let id = msg.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("@{at}"));
-        let m = Msg { ts, input, output, cw5, cw1h, cr, cost: cost(model, input, output, cw5, cw1h, cr) };
+        let m = Msg { ts, at, input, output, cw5, cw1h, cr, cost: cost(model, input, output, cw5, cw1h, cr) };
         self.msgs.insert(id, m);
+    }
+
+    fn note_limit(&mut self, hit: LimitHit) {
+        if self.limit.as_ref().is_none_or(|l| hit.ts >= l.ts) {
+            self.limit = Some(hit);
+        }
     }
 
     fn codex_line(&mut self, line: &[u8], at: u64) {
         let tc = has(line, b"\"token_count\"");
-        if !tc && !has(line, b"\"turn_context\"") {
+        let err = has(line, b"usage limit");
+        if !tc && !err && !has(line, b"\"turn_context\"") {
             return;
         }
         let Ok(v) = serde_json::from_slice::<Value>(line) else { return };
@@ -247,16 +284,25 @@ impl FileIndex {
             }
             return;
         }
+        let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_ts).unwrap_or(0);
+        if p.get("type").and_then(Value::as_str) == Some("error") {
+            let text = p.get("message").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+            if text.contains("usage limit") {
+                // the reset time is in the latest rate limits, when Codex sent them
+                let until = self.limits.as_ref().and_then(|(_, l)| l.iter().filter_map(|r| r.resets_at).filter(|t| *t > ts).max()).unwrap_or(ts + HOUR);
+                self.note_limit(LimitHit { ts, until, kind: "usage".into(), at });
+            }
+            return;
+        }
         if p.get("type").and_then(Value::as_str) != Some("token_count") {
             return;
         }
-        let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_ts).unwrap_or(0);
         if let Some(last) = p.pointer("/info/last_token_usage") {
             let cached = u(last, "cached_input_tokens");
             let input = u(last, "input_tokens").saturating_sub(cached);
             let output = u(last, "output_tokens");
             if input + output + cached > 0 {
-                self.msgs.insert(format!("@{at}"), Msg { ts, input, output, cw5: 0, cw1h: 0, cr: cached, cost: None });
+                self.msgs.insert(format!("@{at}"), Msg { ts, at, input, output, cw5: 0, cw1h: 0, cr: cached, cost: None });
             }
         }
         if let Some(rl) = p.get("rate_limits").filter(|r| r.is_object()) {
@@ -278,6 +324,10 @@ impl FileIndex {
                 };
                 out.push(RateLimit { label, used_percent: used, window_minutes: mins, resets_at: resets });
             }
+            if let Some(full) = out.iter().filter(|r| r.used_percent >= 100.0).max_by_key(|r| r.resets_at.unwrap_or(0)) {
+                let until = full.resets_at.filter(|t| *t > ts).unwrap_or(ts + HOUR);
+                self.note_limit(LimitHit { ts, until, kind: full.label.clone(), at });
+            }
             if !out.is_empty() {
                 self.limits = Some((ts, out));
             }
@@ -285,17 +335,133 @@ impl FileIndex {
     }
 }
 
-/// Index `path` (new lines only) and hand back its messages and the newest rate limits.
-fn indexed(path: &Path, kind: Kind) -> (Vec<Msg>, Option<(u64, Vec<RateLimit>)>) {
+/// A Claude "you've hit your limit" message: `apiError: usage_limit_reached` with the reset
+/// time in `apiErrorParams.rate_limit_info` (older versions: only the text, "... · resets 4:50pm").
+fn claude_limit(v: &Value, ts: u64, at: u64) -> Option<LimitHit> {
+    let text: String = v
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .map(|c| c.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join(" "))
+        .unwrap_or_default();
+    let lower = text.to_ascii_lowercase();
+    let api = v.get("apiError").and_then(Value::as_str) == Some("usage_limit_reached");
+    let rate = v.get("error").and_then(Value::as_str) == Some("rate_limit") && (lower.contains("hit your") || lower.contains("limit reached"));
+    if !api && !rate && !lower.contains("usage limit reached") {
+        return None;
+    }
+    let info = v.pointer("/apiErrorParams/rate_limit_info").or_else(|| v.get("quotaLimits"));
+    let secs = |x: &Value| x.as_u64().map(|s| if s < 10_000_000_000 { s * 1000 } else { s });
+    // "Claude AI usage limit reached|1734567890"
+    let piped = text.split('|').nth(1).and_then(|t| t.trim().parse::<u64>().ok()).map(|s| s * 1000);
+    let kind = info
+        .and_then(|i| i.get("rateLimitType"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| if lower.contains("week") { "seven_day".into() } else { "five_hour".into() });
+    let until = info
+        .and_then(|i| i.get("resetsAt"))
+        .and_then(secs)
+        .or(piped)
+        .or_else(|| reset_from_text(&lower, ts))
+        .filter(|u| *u > ts)
+        .unwrap_or(if kind == "five_hour" { ts + BLOCK } else { ts + HOUR });
+    Some(LimitHit { ts, until, kind, at })
+}
+
+/// "... resets 4:50pm (Africa/Accra)" -> the next 4:50pm local time after `ts`.
+fn reset_from_text(lower: &str, ts: u64) -> Option<u64> {
+    let after = &lower[lower.find("resets ")? + 7..];
+    let word: String = after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == ':').collect();
+    let (num, pm) = if let Some(n) = word.strip_suffix("pm") { (n, true) } else { (word.strip_suffix("am")?, false) };
+    let (h, m) = match num.split_once(':') {
+        Some((h, m)) => (h.parse::<u64>().ok()?, m.parse::<u64>().ok()?),
+        None => (num.parse::<u64>().ok()?, 0),
+    };
+    if h == 0 || h > 12 || m > 59 {
+        return None;
+    }
+    let h24 = (h % 12) + if pm { 12 } else { 0 };
+    let mut t = local_midnight(ts) + h24 * HOUR + m * 60_000;
+    while t <= ts {
+        t += DAY;
+    }
+    Some(t)
+}
+
+/// What one file holds, after reading any new lines.
+struct Indexed {
+    msgs: Vec<Msg>,
+    limits: Option<(u64, Vec<RateLimit>)>,
+    limit: Option<LimitHit>,
+}
+
+/// Index `path` (new lines only) and hand back its messages, newest rate limits and limit hit.
+fn indexed(path: &Path, kind: Kind) -> Indexed {
     let mut all = files().lock();
     let idx = all.entry(path.to_path_buf()).or_default();
     if let Err(e) = idx.refresh(path, kind) {
         if e.kind() == std::io::ErrorKind::NotFound {
             all.remove(path);
         }
-        return (Vec::new(), None);
+        return Indexed { msgs: Vec::new(), limits: None, limit: None };
     }
-    (idx.msgs.values().cloned().collect(), idx.limits.clone())
+    Indexed { msgs: idx.msgs.values().cloned().collect(), limits: idx.limits.clone(), limit: idx.limit.clone() }
+}
+
+/// Forget what was read from `path` (it was replaced, not appended to).
+pub fn forget_file(path: &Path) {
+    files().lock().remove(path);
+}
+
+// ---- copied transcripts ----
+
+/// File -> byte ranges copied in from another account.
+type Foreign = HashMap<PathBuf, Vec<(u64, u64)>>;
+
+/// Byte ranges of files that were copied in from another account (moved sessions).
+fn foreign() -> &'static Mutex<Foreign> {
+    static F: OnceLock<Mutex<Foreign>> = OnceLock::new();
+    F.get_or_init(|| {
+        let map = std::fs::read_to_string(foreign_file()).ok().and_then(|t| serde_json::from_str::<Vec<(PathBuf, Vec<(u64, u64)>)>>(&t).ok()).unwrap_or_default();
+        Mutex::new(map.into_iter().filter(|(p, _)| p.exists()).collect())
+    })
+}
+
+fn foreign_file() -> PathBuf {
+    crate::config::data_dir().join("usage-copies.json")
+}
+
+/// Record that bytes `from..to` of `path` were copied from another account's transcript, so
+/// they keep counting for that account. Replaces what was recorded when `from` is 0.
+pub fn mark_copied(path: &Path, from: u64, to: u64) {
+    let mut f = foreign().lock();
+    let ranges = f.entry(path.to_path_buf()).or_default();
+    if from == 0 {
+        ranges.clear();
+    }
+    if to > from {
+        ranges.push((from, to));
+    }
+    let list: Vec<(&PathBuf, &Vec<(u64, u64)>)> = f.iter().collect();
+    // (unit tests never touch the real data folder)
+    if let (false, Ok(text)) = (cfg!(test), serde_json::to_string(&list)) {
+        let _ = crate::config::write_atomic(&foreign_file(), text.as_bytes());
+    }
+    drop(f);
+    forget_file(path);
+}
+
+fn is_foreign(path: &Path, at: u64) -> bool {
+    foreign().lock().get(path).is_some_and(|r| r.iter().any(|(a, b)| at >= *a && at < *b))
+}
+
+/// `msgs` minus the lines that were copied in from another account.
+fn own(path: &Path, msgs: Vec<Msg>) -> Vec<Msg> {
+    let f = foreign().lock();
+    match f.get(path) {
+        Some(r) if !r.is_empty() => msgs.into_iter().filter(|m| !r.iter().any(|(a, b)| m.at >= *a && m.at < *b)).collect(),
+        _ => msgs,
+    }
 }
 
 fn mtime(p: &Path) -> u64 {
@@ -331,20 +497,26 @@ fn claude_files(dir: &Path, since: u64) -> Vec<PathBuf> {
     out
 }
 
-/// One Claude session's transcript and its subagents', in any of the account folders.
-fn claude_session_files(dirs: &[PathBuf], session: &str) -> Vec<PathBuf> {
+/// One Claude session's transcript and its subagents'. A moved session is in several account
+/// folders; the copy written to last is the live one. Also gives the index of its folder.
+fn claude_session_files(dirs: &[PathBuf], session: &str) -> Option<(usize, Vec<PathBuf>)> {
     let name = format!("{session}.jsonl");
-    for d in dirs {
+    let mut best: Option<(u64, usize, PathBuf)> = None;
+    for (i, d) in dirs.iter().enumerate() {
         for proj in std::fs::read_dir(d.join("projects")).into_iter().flatten().flatten() {
             let main = proj.path().join(&name);
             if main.is_file() {
-                let mut out = vec![main];
-                jsonl_in(&proj.path().join(session).join("subagents"), 0, &mut out);
-                return out;
+                let t = mtime(&main);
+                if best.as_ref().is_none_or(|(bt, ..)| t > *bt) {
+                    best = Some((t, i, proj.path()));
+                }
             }
         }
     }
-    Vec::new()
+    let (_, i, proj) = best?;
+    let mut out = vec![proj.join(&name)];
+    jsonl_in(&proj.join(session).join("subagents"), 0, &mut out);
+    Some((i, out))
 }
 
 /// Codex rollouts touched since `since` (sessions/YYYY/MM/DD/*.jsonl).
@@ -366,8 +538,12 @@ fn codex_files(dir: &Path, since: u64) -> Vec<PathBuf> {
     out
 }
 
-fn codex_session_file(dirs: &[PathBuf], session: &str, since: u64) -> Option<PathBuf> {
-    dirs.iter().flat_map(|d| codex_files(d, since)).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().contains(session)))
+fn codex_session_file(dirs: &[PathBuf], session: &str, since: u64) -> Option<(usize, PathBuf)> {
+    dirs.iter()
+        .enumerate()
+        .flat_map(|(i, d)| codex_files(d, since).into_iter().map(move |p| (i, p)))
+        .filter(|(_, p)| p.file_name().is_some_and(|n| n.to_string_lossy().contains(session)))
+        .max_by_key(|(_, p)| mtime(p))
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -383,6 +559,10 @@ pub struct AccountUsage {
     pub week: Tokens,
     /// Codex reports how much of each plan window is used.
     pub limits: Vec<RateLimit>,
+    /// Routing has this account marked as out of its plan limit until then (unix millis).
+    pub limited_until: Option<u64>,
+    /// The account new sessions use instead meanwhile.
+    pub routed_to: Option<String>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -426,9 +606,9 @@ fn account_usage(tool: &str, id: &str, name: &str, dir: &Path, now: u64) -> Acco
     let mut msgs = Vec::new();
     let mut limits: Option<(u64, Vec<RateLimit>)> = None;
     for p in paths {
-        let (m, l) = indexed(&p, if tool == "codex" { Kind::Codex } else { Kind::Claude });
-        msgs.extend(m.into_iter().filter(|m| m.ts >= since));
-        if let Some(l) = l {
+        let ix = indexed(&p, if tool == "codex" { Kind::Codex } else { Kind::Claude });
+        msgs.extend(own(&p, ix.msgs).into_iter().filter(|m| m.ts >= since));
+        if let Some(l) = ix.limits {
             if limits.as_ref().is_none_or(|(t, _)| l.0 > *t) {
                 limits = Some(l);
             }
@@ -484,13 +664,13 @@ pub fn summary(app: &AppHandle) -> Summary {
     let mut panes = HashMap::new();
     for (pane, agent, session) in sessions {
         let (paths, kind) = match agent.as_str() {
-            "claude" => (claude_session_files(&claude_dirs, &session), Kind::Claude),
-            "codex" => (codex_session_file(&codex_dirs, &session, now.saturating_sub(30 * DAY)).into_iter().collect(), Kind::Codex),
+            "claude" => (claude_session_files(&claude_dirs, &session).map(|(_, f)| f).unwrap_or_default(), Kind::Claude),
+            "codex" => (codex_session_file(&codex_dirs, &session, now.saturating_sub(30 * DAY)).map(|(_, f)| f).into_iter().collect(), Kind::Codex),
             _ => continue,
         };
         let mut t = Tokens::default();
         for p in paths {
-            for m in indexed(&p, kind).0 {
+            for m in indexed(&p, kind).msgs {
                 t.add(&m);
             }
         }
@@ -498,10 +678,221 @@ pub fn summary(app: &AppHandle) -> Summary {
             panes.insert(pane, t);
         }
     }
-    let accounts = accounts.iter().filter(|a| a.3.is_dir()).map(|(tool, id, name, dir)| account_usage(tool, id, name, dir, now)).collect();
+    let mut accounts: Vec<AccountUsage> = accounts.iter().filter(|a| a.3.is_dir()).map(|(tool, id, name, dir)| account_usage(tool, id, name, dir, now)).collect();
+    for a in &mut accounts {
+        if let Some((until, to)) = crate::routing::limited(app, &a.tool, &a.id) {
+            a.limited_until = Some(until);
+            a.routed_to = to;
+        }
+    }
     let s = Summary { panes, accounts, at: now };
     *guard = Some(s.clone());
     s
+}
+
+/// Drop the cached summary (routing changed), so the next look is current.
+pub fn invalidate() {
+    *cached_summary().lock() = None;
+}
+
+/// Where an agent session's transcript lives now: which account (index into
+/// `accounts::account_dirs`), its files, and the newest limit hit in it.
+pub struct SessionLoc {
+    pub account: usize,
+    pub files: Vec<PathBuf>,
+    pub limit: Option<LimitHit>,
+}
+
+pub fn session_location(dirs: &[(String, String, String, PathBuf)], agent: &str, session: &str) -> Option<SessionLoc> {
+    let of = |tool: &str| -> (Vec<usize>, Vec<PathBuf>) { dirs.iter().enumerate().filter(|(_, a)| a.0 == tool).map(|(i, a)| (i, a.3.clone())).unzip() };
+    let (idx, paths, kind) = match agent {
+        "claude" => {
+            let (ix, ds) = of("claude");
+            let (i, files) = claude_session_files(&ds, session)?;
+            (ix[i], files, Kind::Claude)
+        }
+        "codex" => {
+            let (ix, ds) = of("codex");
+            let (i, file) = codex_session_file(&ds, session, now_ms().saturating_sub(30 * DAY))?;
+            (ix[i], vec![file], Kind::Codex)
+        }
+        _ => return None,
+    };
+    // the main transcript says when the session ran into the limit
+    let limit = paths.first().and_then(|p| indexed(p, kind).limit.filter(|l| !is_foreign(p, l.at)));
+    Some(SessionLoc { account: idx, files: paths, limit })
+}
+
+/// The newest limit hit anywhere in an account's recent transcripts (sessions run outside
+/// Hivetty included). Uses what the indexer already read.
+pub fn account_limit(tool: &str, dir: &Path, since: u64) -> Option<LimitHit> {
+    let paths = if tool == "codex" { codex_files(dir, since) } else { claude_files(dir, since) };
+    let all = files().lock();
+    let hits: Vec<(PathBuf, LimitHit)> = paths.into_iter().filter_map(|p| all.get(&p).and_then(|i| i.limit.clone()).map(|l| (p, l))).collect();
+    drop(all);
+    hits.into_iter().filter(|(p, l)| l.ts >= since && !is_foreign(p, l.at)).map(|(_, l)| l).max_by_key(|l| l.ts)
+}
+
+// ---- daily history ----
+
+/// Days of transcripts read for history; older days come from the saved history only.
+const HISTORY_SCAN_DAYS: u64 = 35;
+/// Days kept in the saved history.
+const HISTORY_KEEP_DAYS: usize = 400;
+
+#[derive(Serialize, Clone, Default)]
+pub struct DayUsage {
+    /// Local date, "2026-12-19".
+    pub date: String,
+    /// Local midnight that day began (unix millis).
+    pub start: u64,
+    /// "tool:id" -> totals that day.
+    pub accounts: BTreeMap<String, Tokens>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct HistoryAccount {
+    /// "tool:id"
+    pub key: String,
+    pub tool: String,
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Clone, Default)]
+pub struct History {
+    /// Oldest first, one entry per day (days without use included), ending today.
+    pub days: Vec<DayUsage>,
+    pub accounts: Vec<HistoryAccount>,
+    pub at: u64,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct SavedHistory {
+    /// date -> "tool:id" -> totals
+    days: BTreeMap<String, BTreeMap<String, Tokens>>,
+    /// "tool:id" -> display name, for accounts that were removed since
+    #[serde(default)]
+    names: BTreeMap<String, String>,
+}
+
+fn history_file() -> PathBuf {
+    crate::config::data_dir().join("usage-history.json")
+}
+
+/// Days since 1970-01-01 -> (year, month, day) (Howard Hinnant's civil_from_days).
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Local date of a local midnight.
+fn date_of(midnight: u64, offset_ms: i64) -> String {
+    let days = (midnight as i64 + offset_ms).div_euclid(DAY as i64);
+    let (y, m, d) = civil(days);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn cached_history() -> &'static Mutex<Option<History>> {
+    static H: OnceLock<Mutex<Option<History>>> = OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+/// Tokens per account per local day for the last `days` days (today included).
+pub fn history(app: &AppHandle, days: u32) -> History {
+    let days = days.clamp(1, HISTORY_KEEP_DAYS as u32) as u64;
+    let now = now_ms();
+    let cache = cached_history();
+    let mut guard = cache.lock();
+    let full = match guard.as_ref().filter(|h| now.saturating_sub(h.at) < 30_000) {
+        Some(h) => h.clone(),
+        None => {
+            let h = build_history(app, now);
+            *guard = Some(h.clone());
+            h
+        }
+    };
+    drop(guard);
+    let skip = full.days.len().saturating_sub(days as usize);
+    History { days: full.days[skip..].to_vec(), ..full }
+}
+
+fn build_history(app: &AppHandle, now: u64) -> History {
+    let offset = local_offset_ms();
+    let today = local_midnight(now);
+    let scan_from = today.saturating_sub((HISTORY_SCAN_DAYS - 1) * DAY);
+    let accounts = crate::accounts::account_dirs(app);
+    // computed from the transcripts still on disk
+    let mut computed: BTreeMap<String, BTreeMap<String, Tokens>> = BTreeMap::new();
+    for (tool, id, _, dir) in accounts.iter().filter(|a| a.3.is_dir()) {
+        let key = format!("{tool}:{id}");
+        let kind = if tool == "codex" { Kind::Codex } else { Kind::Claude };
+        let paths = if tool == "codex" { codex_files(dir, scan_from) } else { claude_files(dir, scan_from) };
+        for p in paths {
+            for m in own(&p, indexed(&p, kind).msgs) {
+                if m.ts < scan_from {
+                    continue;
+                }
+                let date = date_of(local_midnight(m.ts), offset);
+                computed.entry(date).or_default().entry(key.clone()).or_default().add(&m);
+            }
+        }
+    }
+    // merged with the saved history: a day counts what the transcripts show, unless they were
+    // cleaned up since and the saved day saw more
+    let mut saved: SavedHistory = std::fs::read_to_string(history_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    for (date, accts) in computed {
+        let day = saved.days.entry(date).or_default();
+        for (key, t) in accts {
+            let keep_saved = day.get(&key).is_some_and(|s| s.messages > t.messages);
+            if !keep_saved {
+                day.insert(key, t);
+            }
+        }
+    }
+    for (tool, id, name, _) in &accounts {
+        saved.names.insert(format!("{tool}:{id}"), name.clone());
+    }
+    while saved.days.len() > HISTORY_KEEP_DAYS {
+        let first = saved.days.keys().next().cloned().unwrap_or_default();
+        saved.days.remove(&first);
+    }
+    if let Ok(text) = serde_json::to_string(&saved) {
+        let _ = crate::config::write_atomic(&history_file(), text.as_bytes());
+    }
+    // one entry per day, oldest first
+    let mut out = Vec::new();
+    let mut start = today.saturating_sub((HISTORY_KEEP_DAYS as u64 - 1) * DAY);
+    let first_saved = saved.days.keys().next().cloned();
+    while start <= today {
+        let date = date_of(start, offset);
+        if first_saved.as_ref().is_some_and(|f| &date >= f) || start >= today.saturating_sub(29 * DAY) {
+            let accounts = saved.days.get(&date).cloned().unwrap_or_default();
+            out.push(DayUsage { date, start, accounts });
+        }
+        start += DAY;
+    }
+    let used: std::collections::BTreeSet<&String> = out.iter().flat_map(|d| d.accounts.keys()).collect();
+    let mut list: Vec<HistoryAccount> = accounts
+        .iter()
+        .map(|(tool, id, name, _)| HistoryAccount { key: format!("{tool}:{id}"), tool: tool.clone(), id: id.clone(), name: name.clone() })
+        .collect();
+    for key in used {
+        if !list.iter().any(|a| &a.key == key) {
+            let (tool, id) = key.split_once(':').unwrap_or(("claude", key));
+            let name = saved.names.get(key).cloned().unwrap_or_else(|| id.to_string());
+            list.push(HistoryAccount { key: key.clone(), tool: tool.into(), id: id.into(), name });
+        }
+    }
+    History { days: out, accounts: list, at: now }
 }
 
 /// Warm the index in the background at startup, so the first look at the board is quick.
@@ -511,6 +902,7 @@ pub fn warm(app: AppHandle) {
         .spawn(move || {
             std::thread::sleep(Duration::from_secs(5));
             summary(&app);
+            history(&app, 30);
         })
         .ok();
 }
@@ -571,8 +963,56 @@ mod tests {
     }
 
     #[test]
+    fn claude_limit_message() {
+        // the shape Claude Code writes (trimmed)
+        let line = json!({"type":"assistant","timestamp":"2026-11-27T14:53:42.532Z","message":{"id":"x","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"You've hit your 5-hour limit · resets 4:50pm (Africa/Accra)"}]},"error":"rate_limit","isApiErrorMessage":true,"apiError":"usage_limit_reached","apiErrorParams":{"rate_limit_info":{"status":"rejected","resetsAt":1795798200u64,"rateLimitType":"five_hour"}}}).to_string();
+        let mut idx = FileIndex::default();
+        idx.claude_line(line.as_bytes(), 7);
+        let l = idx.limit.clone().unwrap();
+        assert_eq!((l.until, l.kind.as_str(), l.at), (1_795_798_200_000, "five_hour", 7));
+        assert!(idx.msgs.is_empty(), "a limit message is not usage");
+        // a connection error is not a limit
+        let err = json!({"type":"assistant","timestamp":"2026-11-27T14:53:42Z","message":{"model":"<synthetic>","usage":{},"content":[{"type":"text","text":"API Error: Connection lost"}]},"error":"server_error","isApiErrorMessage":true}).to_string();
+        let mut idx = FileIndex::default();
+        idx.claude_line(err.as_bytes(), 0);
+        assert!(idx.limit.is_none());
+    }
+
+    #[test]
+    fn reset_time_from_text() {
+        let ts = parse_ts("2026-11-27T14:53:42Z").unwrap();
+        let want = |h: u64, m: u64| {
+            let mut t = local_midnight(ts) + h * HOUR + m * 60_000;
+            while t <= ts {
+                t += DAY;
+            }
+            t
+        };
+        assert_eq!(reset_from_text("you've hit your 5-hour limit · resets 4:50pm (africa/accra)", ts), Some(want(16, 50)));
+        assert_eq!(reset_from_text("resets 12am", ts), Some(want(0, 0)));
+        assert_eq!(reset_from_text("resets soon", ts), None);
+    }
+
+    #[test]
+    fn civil_dates() {
+        assert_eq!(civil(0), (1970, 1, 1));
+        assert_eq!(date_of(1_797_465_600_000, 0), "2026-12-17");
+        assert_eq!(date_of(1_797_465_600_000 - 3_600_000, 3_600_000), "2026-12-17");
+        assert_eq!(civil(19_782), (2024, 2, 29));
+    }
+
+    #[test]
+    fn codex_full_window_is_a_limit() {
+        let mut idx = FileIndex::default();
+        let ev = json!({"timestamp":"2026-12-17T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"used_percent":100.0,"window_minutes":300,"resets_in_seconds":600}}}}).to_string();
+        idx.codex_line(ev.as_bytes(), 0);
+        let l = idx.limit.clone().unwrap();
+        assert_eq!((l.until, l.kind.as_str()), (1_797_501_600_000 + 600_000, "5h"));
+    }
+
+    #[test]
     fn five_hour_blocks() {
-        let m = |ts| Msg { ts, input: 1, output: 0, cw5: 0, cw1h: 0, cr: 0, cost: None };
+        let m = |ts| Msg { ts, at: 0, input: 1, output: 0, cw5: 0, cw1h: 0, cr: 0, cost: None };
         let t0 = 1_797_501_600_000 + 20 * 60_000; // 10:20
         let msgs = vec![m(t0), m(t0 + 2 * HOUR), m(t0 + 6 * HOUR)];
         // the third message started a new block at 16:00

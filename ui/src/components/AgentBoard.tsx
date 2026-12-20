@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { api } from "../lib/api";
 import { paneLabel, useStore } from "../state/store";
 import { closeOverlay } from "./Overlays";
-import type { AccountUsage, AgentState, Id } from "../types";
+import type { AccountUsage, AgentState, Id, RoutingStatus } from "../types";
+import { UsageHistory } from "./UsageHistory";
 import {
   agentLabel,
   agentPanes,
@@ -32,13 +34,25 @@ export function AgentBoard() {
   const [now, setNow] = useState(Date.now());
   const [selected, setSelected] = useState<Set<Id>>(new Set());
   const [filter, setFilter] = useState<AgentState | "all">("all");
+  const [view, setView] = useState<"sessions" | "history">("sessions");
+  const [routing, setRouting] = useState<RoutingStatus | null>(null);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
   useEffect(() => {
-    void api.usageSummary().then((u) => useStore.getState().set({ usage: u }));
+    const load = () => {
+      void api.usageSummary().then((u) => useStore.getState().set({ usage: u }));
+      void api.routingStatus().then(setRouting).catch(() => {});
+    };
+    load();
+    const t = setInterval(load, 15_000);
+    const un = listen("routing-changed", load);
+    return () => {
+      clearInterval(t);
+      void un.then((f) => f());
+    };
   }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -81,7 +95,11 @@ export function AgentBoard() {
       <div className="board" role="dialog" aria-label="Agent status board" onMouseDown={(e) => e.stopPropagation()}>
         <div className="board-head">
           <h2>Agents</h2>
-          <div className="board-filters" role="tablist">
+          <div className="board-filters board-views" role="tablist" aria-label="View">
+            <button role="tab" aria-selected={view === "sessions"} className={view === "sessions" ? "on" : ""} onClick={() => setView("sessions")}>Sessions</button>
+            <button role="tab" aria-selected={view === "history"} className={view === "history" ? "on" : ""} onClick={() => setView("history")}>Usage history</button>
+          </div>
+          {view === "sessions" && <div className="board-filters" role="tablist">
             <button role="tab" aria-selected={filter === "all"} className={filter === "all" ? "on" : ""} onClick={() => setFilter("all")}>
               All <span className="num">{all.length}</span>
             </button>
@@ -90,7 +108,7 @@ export function AgentBoard() {
                 <span className={`dot ${s}`} /> {STATE_LABELS[s]} <span className="num">{counts[s]}</span>
               </button>
             ))}
-          </div>
+          </div>}
           <span className="spacer" />
           <button
             disabled={live.length === 0}
@@ -113,6 +131,31 @@ export function AgentBoard() {
           </button>
           <button className="board-close" aria-label="Close" onClick={closeOverlay}>×</button>
         </div>
+        {routing && routing.enabled && routing.limits.length > 0 && (
+          <div className="routing-banner" role="status">
+            {routing.limits.map((l) => (
+              <div key={`${l.tool}:${l.id}`} className="routing-row">
+                <span className="routing-icon" aria-hidden>⇄</span>
+                <span>
+                  <b>{l.name}</b> hit its {limitLabel(l.kind)} limit.{" "}
+                  {l.routed_to ? (
+                    <>New sessions use <b>{l.routed_to}</b> until {fmtClock(l.until)}{routing.moved > 0 ? `; ${routing.moved} session${routing.moved === 1 ? "" : "s"} moved over and will move back once idle` : ""}.</>
+                  ) : (
+                    <>No other signed-in account is free; it resets at {fmtClock(l.until)}.</>
+                  )}
+                </span>
+                <span className="spacer" />
+                <button title="Treat this account as available again now" onClick={() => void api.routingClear(l.tool, l.id).then(() => api.routingStatus().then(setRouting))}>
+                  Use it again
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {view === "history" ? (
+          <UsageHistory />
+        ) : (
+        <>
         {usage && usage.accounts.some((a) => a.week.messages > 0) && <UsageStrip accounts={usage.accounts} />}
         {shown.length === 0 ? (
           <div className="board-empty">
@@ -132,10 +175,25 @@ export function AgentBoard() {
             ))}
           </div>
         )}
+        </>
+        )}
         <div className="board-foot dim">Cost is an estimate at API list prices; on a Claude or ChatGPT plan you aren't billed per token.</div>
       </div>
     </div>
   );
+}
+
+function limitLabel(kind: string): string {
+  if (kind === "five_hour" || kind === "5h") return "5-hour";
+  if (kind === "seven_day" || kind === "weekly") return "weekly";
+  if (kind.startsWith("seven_day_")) return `weekly ${kind.slice(10)}`;
+  return "usage";
+}
+
+function fmtClock(ts: number): string {
+  const d = new Date(ts);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString(undefined, sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
 }
 
 function UsageStrip({ accounts }: { accounts: AccountUsage[] }) {
@@ -147,6 +205,11 @@ function UsageStrip({ accounts }: { accounts: AccountUsage[] }) {
           <div key={`${a.tool}:${a.id}`} className="usage-card">
             <div className="usage-name">
               <span className={`tool ${a.tool}`}>{a.tool === "claude" ? "✳" : "◎"}</span> {a.name}
+              {a.limited_until && (
+                <span className="limited-badge" title={`Out of its plan limit until ${fmtClock(a.limited_until)}${a.routed_to ? `; new sessions use ${a.routed_to}` : ""}`}>
+                  Limited · {fmtUntil(a.limited_until)}
+                </span>
+              )}
             </div>
             {a.limits.length > 0 ? (
               a.limits.map((r) => (

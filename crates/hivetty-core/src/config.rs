@@ -119,6 +119,30 @@ pub struct AccountsConfig {
     /// Account id new terminals use for Codex unless the workspace picks another.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_codex: Option<String>,
+    /// When an account hits its plan limit, move to another signed-in account until it resets.
+    pub routing: RoutingConfig,
+}
+
+/// Account routing: what happens when a Claude Code or Codex account hits its usage limit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct RoutingConfig {
+    /// Route new agent sessions to another signed-in account while one is limited. Everything
+    /// goes back to the usual accounts once the limit resets.
+    pub enabled: bool,
+    /// Also move the session that hit the limit: its conversation is copied to the other
+    /// account and resumed there.
+    pub move_sessions: bool,
+    /// After the limit resets, move moved sessions back once they are idle.
+    pub move_back: bool,
+    /// Prompt sent to a moved session so it carries on (empty: resume without a prompt).
+    pub resume_prompt: String,
+}
+
+impl Default for RoutingConfig {
+    fn default() -> Self {
+        RoutingConfig { enabled: true, move_sessions: true, move_back: true, resume_prompt: "continue".into() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -165,6 +189,19 @@ impl AccountsConfig {
             return None;
         }
         self.list(tool).iter().find(|a| a.id == id)
+    }
+
+    /// Account ids to fall back to for `tool`, most preferred first: the settings default, the
+    /// tool's own login, then the extra accounts in the order they were added.
+    pub fn fallback_order(&self, tool: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let home = self.default_for(tool).filter(|d| *d == DEFAULT_ACCOUNT || self.list(tool).iter().any(|a| a.id == *d));
+        for id in home.into_iter().map(str::to_string).chain([DEFAULT_ACCOUNT.to_string()]).chain(self.list(tool).iter().map(|a| a.id.clone())) {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        out
     }
 }
 
@@ -995,6 +1032,19 @@ pub fn import_wt_schemes(src: &str) -> Result<Vec<Theme>, String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn routing_fallback_order() {
+        let a = |id: &str| Account { id: id.into(), name: id.into(), dir: None };
+        let mut c = AccountsConfig { claude: vec![a("work"), a("home")], ..Default::default() };
+        assert_eq!(c.fallback_order("claude"), ["default", "work", "home"]);
+        c.default_claude = Some("home".into());
+        assert_eq!(c.fallback_order("claude"), ["home", "default", "work"]);
+        c.default_claude = Some("gone".into());
+        assert_eq!(c.fallback_order("claude"), ["default", "work", "home"]);
+        assert!(c.routing.enabled && c.routing.move_sessions);
+    }
+
     use super::*;
 
     #[test]

@@ -151,7 +151,7 @@ export function Settings() {
           {section === "notifications" && <NotificationsSection c={c} save={save} />}
           {section === "templates" && <TemplatesSection />}
           {section === "shells" && <Shells c={c} save={save} />}
-          {section === "accounts" && <AccountsSection c={c} />}
+          {section === "accounts" && <AccountsSection c={c} save={save} />}
           {section === "session" && <SessionSection c={c} save={save} />}
           {section === "keyboard" && <Keyboard c={c} save={save} />}
           {section === "commands" && <Commands c={c} save={save} />}
@@ -701,7 +701,7 @@ function HostRow() {
 
 const TOOL_LABEL: Record<AccountTool, string> = { claude: "Claude Code", codex: "Codex" };
 
-function AccountsSection({ c }: { c: Config }) {
+function AccountsSection({ c, save }: { c: Config; save: Save }) {
   const [status, setStatus] = useState<AccountStatus[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [adding, setAdding] = useState<AccountTool | null>(null);
@@ -770,7 +770,41 @@ function AccountsSection({ c }: { c: Config }) {
           </div>
         );
       })}
+      <RoutingSettings c={c} save={save} />
     </section>
+  );
+}
+
+const ROUTING_DEFAULTS = { enabled: true, move_sessions: true, move_back: true, resume_prompt: "continue" };
+
+function RoutingSettings({ c, save }: { c: Config; save: Save }) {
+  const r = { ...ROUTING_DEFAULTS, ...(c.accounts.routing ?? {}) };
+  const set = (k: keyof typeof ROUTING_DEFAULTS, v: unknown) => save(["accounts", "routing", k], v);
+  return (
+    <div className="acct-tool">
+      <h3>When an account hits its limit</h3>
+      <Row
+        label="Switch to another account"
+        hint="When a Claude Code or Codex account runs out of its plan limit, new sessions use the next signed-in account (the default first, then the others in order) until the limit resets. Then everything goes back."
+      >
+        <Toggle checked={r.enabled} onChange={(v) => set("enabled", v)} />
+      </Row>
+      {r.enabled && (
+        <>
+          <Row label="Move the session that hit the limit" hint="Copy its conversation to the other account, exit the agent and resume it there in the same terminal.">
+            <Toggle checked={r.move_sessions} onChange={(v) => set("move_sessions", v)} />
+          </Row>
+          {r.move_sessions && (
+            <Row label="Prompt after moving" hint="Sent to the resumed session so it carries on with the interrupted turn. Leave empty to resume and wait for you.">
+              <Field value={r.resume_prompt} placeholder="(none)" onCommit={(v) => set("resume_prompt", v.trim())} />
+            </Row>
+          )}
+          <Row label="Move sessions back after the reset" hint="Once the limit resets, moved sessions go back to their account the next time they sit idle for two minutes (never while one is working or in view).">
+            <Toggle checked={r.move_back} onChange={(v) => set("move_back", v)} />
+          </Row>
+        </>
+      )}
+    </div>
   );
 }
 
