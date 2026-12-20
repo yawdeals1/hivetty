@@ -719,7 +719,7 @@ function AccountsSection({ c, save }: { c: Config; save: Save }) {
       <h2>Accounts</h2>
       <div className="set-hint set-lede">
         Keep several Claude Code and Codex logins and pick one per workspace (right-click a workspace in the sidebar). Each account is its own config
-        folder, passed to new terminals as <span className="mono">CLAUDE_CONFIG_DIR</span> / <span className="mono">CODEX_HOME</span>, so workspaces on different accounts run side by side. Running terminals keep the account they started with.
+        folder, passed to new terminals as <span className="mono">CLAUDE_CONFIG_DIR</span> / <span className="mono">CODEX_HOME</span>, so workspaces on different accounts run side by side. Open terminals pick up a change at their next command; an agent already running keeps its account until it restarts (or routing moves it, below).
       </div>
       {err && <div className="set-problems"><div className="err">{err}</div></div>}
       {(["claude", "codex"] as AccountTool[]).map((tool) => {
