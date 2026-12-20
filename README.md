@@ -10,6 +10,14 @@ Hivetty is a desktop terminal built with Rust, Tauri 2 and xterm.js. It's made f
 coding agents side by side (Claude Code, Codex, Gemini CLI, Copilot, Cursor, OpenCode). It tells
 you when one of them needs you, and it can keep their shells running after you close the window.
 
+<p align="center">
+  <img src="docs/screenshots/workspace.png" alt="Hivetty with three workspaces in the sidebar, a file explorer, two terminals and a browser pane" width="900">
+</p>
+
+**Contents:** [Features](#features) · [Install](#install) ·
+[Agent notification hooks](#agent-notification-hooks) · [CLI overview](#cli-overview) ·
+[Configuration](#configuration) · [Building from source](#building-from-source)
+
 ## Features
 
 - **Workspaces, tabs and split panes.** You can drag to reorder tabs and workspaces.
@@ -87,6 +95,10 @@ you when one of them needs you, and it can keep their shells running after you c
   of themes when Windows changes app mode.
 - **Image paste and in-app updates.** Updates come on a stable or nightly channel.
 
+<p align="center">
+  <img src="docs/screenshots/diff-review.png" alt="The diff review pane next to a terminal, showing a working-tree diff with per-hunk stage, revert and send-to-agent buttons" width="900">
+</p>
+
 ## Install
 
 Download the latest `Hivetty_<version>_x64-setup.exe` (or the `.msi`) from
@@ -97,25 +109,137 @@ on your `PATH`. Your settings and sessions in `%APPDATA%\Hivetty` are kept on un
 
 Requires Windows 10 or 11 (x64).
 
-## Using the CLI
+On first launch a welcome screen checks which coding agents you have and offers to install their
+notification hooks (see the next section) with one click.
+
+## Agent notification hooks
+
+Hivetty learns that an agent finished or is waiting for you through the agent's own hook system.
+Each agent is set up to run one command, `hivetty notify --from-hook <agent>`, which reads the
+hook's payload and marks the pane the agent runs in. That pane, its tab and its workspace light
+up, a chime plays, and a Windows notification pops up if you aren't looking at that pane. The
+same events drive the agent status board and the Allow / Always / Deny buttons on permission
+prompts.
+
+### Set up
+
+The welcome screen's **Set up agent notifications** button does this for you. From a terminal:
 
 ```powershell
-hivetty hooks setup            # install notification hooks for every detected agent
-hivetty hooks setup --agent claude
-hivetty ls                     # list workspaces, tabs and panes
-hivetty new --name api -- claude
-hivetty split right            # split the current pane
-hivetty split down --url http://localhost:3000   # browser pane
-hivetty send --pane <id> npm test   # type into a pane (ids from `hivetty ls`)
-hivetty read --pane <id>       # print a pane's screen
-hivetty notify --title CI Build finished
-hivetty ssh user@host --cwd ~/app
-hivetty template apply "Agent + dev"   # new workspace from a saved template, in this folder
-hivetty config path            # where the settings file lives
-hivetty update check
+hivetty hooks setup                  # every agent found on this machine
+hivetty hooks setup --agent codex    # one agent, even if it wasn't detected
+hivetty hooks status                 # which agents are hooked up, and where
+hivetty hooks remove                 # take Hivetty's hooks out again
 ```
 
-Run `hivetty --help` (or `hivetty <command> --help`) for the full list.
+An agent counts as found when its program is on `PATH` or its config folder exists. Then restart
+any agent sessions that are already running so they load the new hooks.
+
+| Agent | `--agent` | File Hivetty edits | Events |
+| --- | --- | --- | --- |
+| Claude Code | `claude` | `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) | `Notification`, `Stop`, `SessionStart`, `UserPromptSubmit` |
+| Codex | `codex` | `~/.codex/hooks.json` (or `$CODEX_HOME`) | `Stop`, `PermissionRequest` |
+| Gemini CLI | `gemini` | `~/.gemini/settings.json` | `AfterAgent`, `Notification`, `BeforeAgent` |
+| Copilot CLI | `copilot` | `~/.copilot/hooks/hivetty.json` (or `$COPILOT_HOME`) | `agentStop`, permission and input `notification`s |
+| Cursor CLI | `cursor` | `~/.cursor/hooks.json` | `stop` |
+| OpenCode | `opencode` | `~/.config/opencode/plugins/hivetty.js` (or `$XDG_CONFIG_HOME`) | `session.idle`, `permission.asked` |
+
+Things worth knowing:
+
+- **Your existing hooks are kept.** Hivetty merges its entry next to yours, updates its own entry
+  in place when you run setup again, and saves a `.hivetty-bak` copy of the file before changing
+  it. `hivetty hooks remove` deletes only entries that call `hivetty notify --from-hook`.
+- **The hooks are global but harmless outside Hivetty.** The command does nothing unless it runs
+  inside a Hivetty pane (it checks `HIVETTY_PANE_ID`), so an agent you start in another terminal
+  behaves as before.
+- **Codex asks you to trust new hooks once.** After setup, open `/hooks` in Codex and trust the
+  Hivetty hooks. Setup also removes the older `notify = [...]` hook from `~/.codex/config.toml`
+  if an earlier version added it, so each turn isn't reported twice.
+- **Choose what alerts you** in Settings → Notifications: which events chime and which show a
+  Windows notification (agent needs you, agent finished, other), daily quiet hours, and muting a
+  workspace from its right-click menu.
+
+<p align="center">
+  <img src="docs/screenshots/welcome.png" alt="The first-run welcome screen with notification hooks on for Claude Code, Codex, Gemini CLI, Copilot CLI, Cursor CLI and OpenCode" width="560">
+</p>
+
+### Doing it by hand
+
+If you'd rather edit the config yourself, add the same command to the agent's hooks. For Claude
+Code, in `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "Notification":     [{ "matcher": "", "hooks": [{ "type": "command", "command": "hivetty notify --from-hook claude", "timeout": 10 }] }],
+    "Stop":             [{ "matcher": "", "hooks": [{ "type": "command", "command": "hivetty notify --from-hook claude", "timeout": 10 }] }],
+    "SessionStart":     [{ "matcher": "", "hooks": [{ "type": "command", "command": "hivetty notify --from-hook claude", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "matcher": "", "hooks": [{ "type": "command", "command": "hivetty notify --from-hook claude", "timeout": 10 }] }]
+  }
+}
+```
+
+`Notification` and `Stop` raise the alert. `SessionStart` and `UserPromptSubmit` only keep the
+status board's working / idle state accurate.
+
+Any other tool, script or CI job can raise the same alert with a plain notification:
+
+```powershell
+npm run build; hivetty notify --title Build "finished with exit code $LASTEXITCODE"
+```
+
+## CLI overview
+
+`hivetty` controls the running app from any shell, script or agent. Inside a Hivetty terminal it is
+always on `PATH`. The installer also adds it to the system `PATH` for other terminals. Commands act
+on the pane they run in unless you pass `--pane <id>` (ids come from `hivetty ls`), and `--json`
+prints machine-readable output.
+
+```powershell
+hivetty ls                                      # workspaces, tabs and panes, with ids
+hivetty new --name api --cwd C:\src\api -- claude
+hivetty split right -- npm run dev              # split this pane and run a command
+hivetty split down --url http://localhost:3000  # open a browser pane instead
+hivetty send --pane <id> -- npm test -- --watch # type into a pane (put text after --)
+hivetty read --pane <id> --scrollback 200       # print what a pane shows
+hivetty jump                                    # go to the latest unread notification
+hivetty template apply "Agent + dev" C:\src\api # lay out a saved template in a folder
+```
+
+| Area | Commands |
+| --- | --- |
+| Workspaces and panes | `list` (`ls`), `new-workspace` (`new`), `new-tab`, `split`, `focus`, `close`, `select`, `rename`, `identify` |
+| Talking to panes | `send`, `read`, `notify`, `jump` |
+| Agents | `hooks setup \| status \| remove`, `notify --from-hook <agent>` |
+| Templates and project commands | `template list \| apply`, `commands`, `run <name>` |
+| Files and media | `open <path>` (images, video and audio in a media pane, folders as workspaces, other files in your editor), `record start \| stop \| list` |
+| Remote machines | `ssh <host> [--cwd <dir>]`, `upload <files>` |
+| Browser panes | `browser open \| navigate \| snapshot \| click \| fill \| type \| press \| eval \| text \| screenshot \| wait \| console \| network \| profiles \| import` |
+| Session host | `host status \| list \| kill \| stop`, `save-session` |
+| Settings and updates | `config path \| get \| set \| unset \| reload`, `update`, `state`, `ping` |
+| Shell completions | `completion powershell \| bash \| zsh \| fish \| elvish` |
+
+Driving a browser pane works the way agent browser tools do: take a snapshot to get element refs,
+then act on them.
+
+```powershell
+hivetty browser open http://localhost:3000
+hivetty browser snapshot -i       # interactive elements, labelled e1, e2, ...
+hivetty browser fill e3 "hello@example.com"
+hivetty browser click e5
+hivetty browser screenshot page.png
+```
+
+To get tab completion in PowerShell, add this line to your `$PROFILE`:
+
+```powershell
+hivetty completion powershell | Out-String | Invoke-Expression
+```
+
+Run `hivetty --help` (or `hivetty <command> --help`) for every option.
+
+**tmux shim.** Inside Hivetty a `tmux.exe` that speaks enough of tmux's CLI is also on `PATH`, so
+tools that drive tmux (such as Claude Code agent teams) get real Hivetty splits.
 
 ## Configuration
 
