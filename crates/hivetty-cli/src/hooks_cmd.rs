@@ -251,7 +251,15 @@ pub fn remove(only: Option<Agent>) -> Result<()> {
     Ok(())
 }
 
-pub fn status() -> Result<()> {
+pub fn status(as_json: bool) -> Result<()> {
+    if as_json {
+        let list: Vec<Value> = Agent::ALL
+            .iter()
+            .map(|&a| json!({ "id": a.id(), "label": a.label(), "found": detected(a), "installed": installed(a), "file": hook_file(a).display().to_string() }))
+            .collect();
+        println!("{}", Value::Array(list));
+        return Ok(());
+    }
     for agent in Agent::ALL {
         let state = if installed(agent) {
             "installed"

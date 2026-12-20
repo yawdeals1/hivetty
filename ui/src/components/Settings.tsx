@@ -7,19 +7,23 @@ import { closeOverlay } from "./Overlays";
 import { checkForUpdates, installUpdate } from "../lib/updates";
 import { fromTerminal, MATCH_TERMINAL, UI_THEMES, type UiTheme } from "../lib/uithemes";
 import { pickTheme } from "../lib/termutil";
-import type { AccountStatus, AccountTool, CommandTarget, Config, CustomCommand, HostStatus, Prompt, Theme } from "../types";
+import type { AccountStatus, AccountTool, CommandTarget, Config, CustomCommand, HostStatus, NotificationsConfig, NotifyEvents, Prompt, Theme } from "../types";
+import { TemplatesSection } from "./Templates";
+import { parseHhmm } from "../lib/termutil";
 
-export type Section = "appearance" | "terminal" | "shells" | "accounts" | "session" | "keyboard" | "commands" | "prompts" | "updates";
+export type Section = "appearance" | "terminal" | "notifications" | "shells" | "accounts" | "session" | "keyboard" | "commands" | "prompts" | "templates" | "updates";
 
 const SECTIONS: [Section, string][] = [
   ["appearance", "Appearance"],
   ["terminal", "Terminal"],
+  ["notifications", "Notifications"],
   ["shells", "Shells"],
   ["accounts", "Accounts"],
   ["session", "Session"],
   ["keyboard", "Keyboard"],
   ["commands", "Commands"],
   ["prompts", "Prompts"],
+  ["templates", "Templates"],
   ["updates", "Updates"],
 ];
 
@@ -144,6 +148,8 @@ export function Settings() {
           )}
           {section === "appearance" && <Appearance c={c} builtin={cs.builtin_themes} save={save} />}
           {section === "terminal" && <TerminalSection c={c} save={save} />}
+          {section === "notifications" && <NotificationsSection c={c} save={save} />}
+          {section === "templates" && <TemplatesSection />}
           {section === "shells" && <Shells c={c} save={save} />}
           {section === "accounts" && <AccountsSection c={c} />}
           {section === "session" && <SessionSection c={c} save={save} />}
@@ -253,6 +259,8 @@ function Appearance({ c, builtin, save }: { c: Config; builtin: Theme[]; save: S
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [importErr, setImportErr] = useState<string | null>(null);
   const [paste, setPaste] = useState<string | null>(null);
+  const osLight = useStore((s) => s.osLight);
+  const [pair, setPair] = useState<"dark" | "light">(() => (c.follow_os_theme && osLight ? "light" : "dark"));
   const custom = c.themes;
   const startImport = (text?: string) => {
     setImportErr(null);
@@ -274,32 +282,61 @@ function Appearance({ c, builtin, save }: { c: Config; builtin: Theme[]; save: S
     void save(["themes"], next);
     setImporting(null);
   };
-  const terminal = pickTheme(c, builtin);
+  const follow = !!c.follow_os_theme;
+  // With "follow Windows", the pickers below edit either the dark or the light pair.
+  const light = follow && pair === "light";
+  const themeKey = light ? "light_theme" : "theme";
+  const uiKey = light ? "light_ui_theme" : "ui_theme";
+  const curTheme = (light ? c.light_theme : c.theme) || (light ? "Hivetty Light" : "Hivetty Dark");
+  const curUi = (light ? c.light_ui_theme : c.ui_theme) || MATCH_TERMINAL;
+  const terminal = pickTheme({ theme: curTheme, themes: c.themes }, builtin);
   const uiChoices: { value: string; label: string; theme: UiTheme }[] = [
     ...(terminal ? [{ value: MATCH_TERMINAL, label: "Match terminal", theme: fromTerminal(terminal) }] : []),
     ...UI_THEMES.map((t) => ({ value: t.name, label: t.name, theme: t })),
   ];
-  const uiCurrent = UI_THEMES.some((t) => t.name === c.ui_theme) ? c.ui_theme : MATCH_TERMINAL;
+  const uiCurrent = UI_THEMES.some((t) => t.name === curUi) ? curUi : MATCH_TERMINAL;
   return (
     <section>
+      <h2>Light and dark</h2>
+      <Row label="Follow Windows" hint="Switch between a dark and a light theme when Windows changes app mode (Settings → Personalization → Colors).">
+        <Toggle
+          checked={follow}
+          onChange={(v) => {
+            void save(["follow_os_theme"], v || undefined);
+            setPair(v && osLight ? "light" : "dark");
+          }}
+        />
+      </Row>
+      {follow && (
+        <div className="seg-row">
+          <div className="seg" role="tablist" aria-label="Theme to edit">
+            {(["dark", "light"] as const).map((p) => (
+              <button key={p} role="tab" aria-selected={pair === p} className={pair === p ? "on" : ""} onClick={() => setPair(p)}>
+                {p === "dark" ? "Dark mode theme" : "Light mode theme"}
+              </button>
+            ))}
+          </div>
+          <span className="set-hint">Windows is in {osLight ? "light" : "dark"} mode now.</span>
+        </div>
+      )}
       <h2>Interface</h2>
       <p className="set-hint set-lede">Colors for the sidebar, tabs, panels and dialogs. “Match terminal” takes them from the terminal theme below.</p>
       <div className="ui-theme-grid" role="radiogroup" aria-label="Interface theme">
         {uiChoices.map((o) => (
-          <UiThemeCard key={o.value} label={o.label} theme={o.theme} active={uiCurrent === o.value} onPick={() => save(["ui_theme"], o.value)} />
+          <UiThemeCard key={o.value} label={o.label} theme={o.theme} active={uiCurrent === o.value} onPick={() => save([uiKey], o.value)} />
         ))}
       </div>
       <h2>Terminal colors</h2>
       <div className="theme-grid" role="radiogroup" aria-label="Terminal theme">
         {builtin.map((t) => (
-          <Swatch key={t.name} t={t} active={c.theme === t.name} onPick={() => save(["theme"], t.name)} />
+          <Swatch key={t.name} t={t} active={curTheme === t.name} onPick={() => save([themeKey], t.name)} />
         ))}
         {custom.map((t, i) => (
           <Swatch
             key={`c-${t.name}-${i}`}
             t={t}
-            active={c.theme === t.name}
-            onPick={() => save(["theme"], t.name)}
+            active={curTheme === t.name}
+            onPick={() => save([themeKey], t.name)}
             onDelete={() => save(["themes"], custom.filter((_, j) => j !== i))}
           />
         ))}
@@ -458,17 +495,6 @@ function TerminalSection({ c, save }: { c: Config; save: Save }) {
       >
         <Toggle checked={t.bundled_conpty ?? true} onChange={(v) => save(["terminal", "bundled_conpty"], v)} />
       </Row>
-      <Row label="Bell" hint="What a bell (BEL) does in a pane you're not looking at.">
-        <select value={t.bell} onChange={(e) => save(["terminal", "bell"], e.target.value)}>
-          <option value="attention">Mark the pane</option>
-          <option value="sound">Mark the pane and beep</option>
-          <option value="none">Ignore</option>
-        </select>
-      </Row>
-      <Row label="Attention sound" hint="Play Hivetty's chime when a pane you're not looking at needs you, e.g. an agent finished or is waiting for input.">
-        <Toggle checked={t.attention_sound} onChange={(v) => save(["terminal", "attention_sound"], v)} />
-        <button onClick={() => void api.playAttentionSound()}>Preview</button>
-      </Row>
       <h2>Window</h2>
       <Row label="Global hotkey" hint="Press it in any app to bring Hivetty to the front; press it again to hide it (quake style). E.g. Ctrl+` or Win+Alt+H. Empty: off.">
         <HotkeyField value={c.window?.global_hotkey ?? ""} onCommit={(v) => save(["window", "global_hotkey"], v || undefined)} />
@@ -487,6 +513,97 @@ function TerminalSection({ c, save }: { c: Config; save: Save }) {
           <Toggle checked={c.editor.terminal} onChange={(v) => save(["editor", "terminal"], v)} />
         </Row>
       )}
+    </section>
+  );
+}
+
+const DEFAULT_NOTIFICATIONS: NotificationsConfig = {
+  chime: { agent_finished: true, agent_waiting: true, other: true },
+  toast: { agent_finished: true, agent_waiting: true, other: true },
+  quiet_hours: { enabled: false, start: "22:00", end: "08:00" },
+};
+
+const EVENTS: [keyof NotifyEvents, string, string][] = [
+  ["agent_waiting", "Agent needs you", "A permission prompt or a question"],
+  ["agent_finished", "Agent finished", "The end of an agent's turn"],
+  ["other", "Other notifications", "Programs (OSC 9/777, hivetty notify) and other agent messages"],
+];
+
+function TimeField({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  return <input type="time" className="set-time" value={parseHhmm(value) === null ? "" : value.padStart(5, "0")} onChange={(e) => e.target.value && onCommit(e.target.value)} />;
+}
+
+function NotificationsSection({ c, save }: { c: Config; save: Save }) {
+  const t = c.terminal;
+  const n: NotificationsConfig = {
+    chime: { ...DEFAULT_NOTIFICATIONS.chime, ...c.notifications?.chime },
+    toast: { ...DEFAULT_NOTIFICATIONS.toast, ...c.notifications?.toast },
+    quiet_hours: { ...DEFAULT_NOTIFICATIONS.quiet_hours, ...c.notifications?.quiet_hours },
+  };
+  const workspaces = useStore((s) => s.model.workspaces);
+  const q = n.quiet_hours;
+  return (
+    <section>
+      <h2>Notifications</h2>
+      <p className="set-hint set-lede">
+        Panes, tabs and workspaces that need you are always marked in Hivetty. These settings decide which of those also chime or pop up a Windows notification (shown only
+        while Hivetty isn't in front).
+      </p>
+      <Row label="Attention sound" hint="Hivetty's chime. Turn it off to silence every event below.">
+        <Toggle checked={t.attention_sound} onChange={(v) => save(["terminal", "attention_sound"], v)} />
+        <button onClick={() => void api.playAttentionSound()}>Preview</button>
+      </Row>
+      <div className="notif-grid" role="table" aria-label="Events">
+        <div role="row" className="notif-grid-head">
+          <span role="columnheader">Event</span>
+          <span role="columnheader">Chime</span>
+          <span role="columnheader">Windows notification</span>
+        </div>
+        {EVENTS.map(([key, label, hint]) => (
+          <div role="row" key={key}>
+            <span role="cell">
+              {label}
+              <span className="set-hint">{hint}</span>
+            </span>
+            <span role="cell">
+              <input type="checkbox" aria-label={`Chime: ${label}`} disabled={!t.attention_sound} checked={n.chime[key]} onChange={(e) => save(["notifications", "chime", key], e.target.checked)} />
+            </span>
+            <span role="cell">
+              <input type="checkbox" aria-label={`Windows notification: ${label}`} checked={n.toast[key]} onChange={(e) => save(["notifications", "toast", key], e.target.checked)} />
+            </span>
+          </div>
+        ))}
+      </div>
+      <Row label="Bell" hint="What a bell (BEL) does in a pane you're not looking at.">
+        <select value={t.bell} onChange={(e) => save(["terminal", "bell"], e.target.value)}>
+          <option value="attention">Mark the pane</option>
+          <option value="sound">Mark the pane and beep</option>
+          <option value="none">Ignore</option>
+        </select>
+      </Row>
+      <h2>Quiet hours</h2>
+      <Row label="Quiet hours" hint="No chimes, beeps or Windows notifications during this time each day. Notifications still collect in Hivetty.">
+        <Toggle checked={q.enabled} onChange={(v) => save(["notifications", "quiet_hours", "enabled"], v)} />
+      </Row>
+      {q.enabled && (
+        <Row label="From – to" hint="Local time. An end before the start runs overnight.">
+          <span className="set-inline">
+            <TimeField value={q.start} onCommit={(v) => save(["notifications", "quiet_hours", "start"], v)} />
+            <span className="dim">to</span>
+            <TimeField value={q.end} onCommit={(v) => save(["notifications", "quiet_hours", "end"], v)} />
+          </span>
+        </Row>
+      )}
+      <h2>Muted workspaces</h2>
+      <p className="set-hint set-lede">A muted workspace never chimes or pops up notifications, but still shows what needs you. Mute one from its right-click menu in the sidebar.</p>
+      {workspaces.length === 0 && <div className="set-hint">No workspaces open.</div>}
+      {workspaces.map((w) => (
+        <Row key={w.id} label={w.name}>
+          <label className="set-inline">
+            <input type="checkbox" checked={!!w.muted} onChange={(e) => void api.updateWorkspace(w.id, { muted: e.target.checked })} /> Muted
+          </label>
+        </Row>
+      ))}
     </section>
   );
 }

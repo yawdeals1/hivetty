@@ -11,11 +11,11 @@ import type { ImageAddon } from "@xterm/addon-image";
 import { trackMarks } from "./marks";
 import { openUrl } from "./open";
 import { mediaFileLinks, pastedImageLinks } from "./medialinks";
-import { pickTheme, restoreTrailer, sanitizeScrollback, themeToXterm } from "./termutil";
+import { inQuietHours, pickTheme, restoreTrailer, sanitizeScrollback, themeToXterm } from "./termutil";
 export { pickTheme, restoreTrailer, themeToXterm };
 import { api } from "./api";
 import { isAppShortcut } from "./keymap";
-import { useStore } from "../state/store";
+import { panesOf, useStore } from "../state/store";
 import type { Config, Id, Theme } from "../types";
 
 export interface TermSettings {
@@ -199,7 +199,7 @@ export function getTerminal(pane: Id): TermEntry {
     if (settings.copyOnSelect && term.hasSelection()) navigator.clipboard.writeText(term.getSelection()).catch(() => {});
   });
   term.onBell(() => {
-    if (settings.bell === "sound") beep();
+    if (settings.bell === "sound" && bellMayBeep(pane)) beep();
   });
   term.onResize(({ cols, rows }) => api.ptyResize(pane, cols, rows));
 
@@ -448,6 +448,15 @@ export function settingsFromConfig(c: Config, builtin: Theme[]): Partial<TermSet
     inlineImages: c.terminal.inline_images ?? true,
     ...(t ? { theme: themeToXterm(t) } : {}),
   };
+}
+
+/** Quiet hours and muted workspaces silence the bell beep too. */
+function bellMayBeep(pane: Id): boolean {
+  const s = useStore.getState();
+  const now = new Date();
+  if (inQuietHours(s.config?.config.notifications?.quiet_hours, now.getHours() * 60 + now.getMinutes())) return false;
+  const ws = s.model.workspaces.find((w) => w.surfaces.some((sf) => panesOf(sf.root).includes(pane)));
+  return !ws?.muted;
 }
 
 let audio: AudioContext | undefined;

@@ -20,6 +20,7 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { BroadcastBar } from "./components/BroadcastBar";
 import { exitFullscreen, pageFullscreen } from "./lib/fullscreen";
 import { applyUiTheme, pickUiTheme } from "./lib/uithemes";
+import { effectiveConfig } from "./lib/termutil";
 import type { ConfigState, Id, Info, Model, PaneStatus, UpdateStatus } from "./types";
 // Rarely opened: loaded on first use to keep startup lean.
 const Settings = lazy(() => import("./components/Settings").then((m) => ({ default: m.Settings })));
@@ -33,6 +34,8 @@ const SavePromptDialog = lazy(() => import("./components/Tools").then((m) => ({ 
 const SearchAllPanes = lazy(() => import("./components/Tools").then((m) => ({ default: m.SearchAllPanes })));
 const HistoryPanel = lazy(() => import("./components/Tools").then((m) => ({ default: m.HistoryPanel })));
 const ReplayViewer = lazy(() => import("./components/Tools").then((m) => ({ default: m.ReplayViewer })));
+const SaveTemplateDialog = lazy(() => import("./components/Templates").then((m) => ({ default: m.SaveTemplateDialog })));
+const Welcome = lazy(() => import("./components/Welcome").then((m) => ({ default: m.Welcome })));
 
 const USAGE_POLL_MS = 15_000;
 function pollUsage() {
@@ -67,19 +70,24 @@ function showPaneStatus(pane: Id, s: PaneStatus) {
 
 const SCROLLBACK_FLUSH_MS = 15_000;
 
+let lastConfig: ConfigState | null = null;
+
 function applyConfig(cs: ConfigState) {
+  lastConfig = cs;
   const s = useStore.getState();
   s.setConfig(cs);
-  applySettings(settingsFromConfig(cs.config, cs.builtin_themes));
+  // With follow_os_theme, Windows' light mode swaps in the light theme pair.
+  const eff = effectiveConfig(cs.config, s.osLight);
+  applySettings(settingsFromConfig(eff, cs.builtin_themes));
   const extra: Record<string, string> = {};
   for (const c of cs.config.commands) if (c.keybinding) extra[c.keybinding] = commandActionId({ ...c, source: null });
   for (const p of cs.config.prompts ?? []) if (p.keybinding) extra[p.keybinding] = promptActionId({ ...p, source: null });
   setBindings(cs.config.keybindings, extra);
   // Browser panes intercept these natively (a focused webview never lets keys reach this UI).
   void api.setAppShortcuts(Object.keys(currentBindings()));
-  const t = pickTheme(cs.config, cs.builtin_themes);
+  const t = pickTheme(eff, cs.builtin_themes);
   if (t) document.documentElement.style.setProperty("--term-bg", t.background);
-  const ui = pickUiTheme(cs.config.ui_theme, t);
+  const ui = pickUiTheme(eff.ui_theme, t);
   applyUiTheme(ui);
   getCurrentWindow().setTheme(ui.scheme).catch(() => {});
   void refreshCommands();
@@ -100,7 +108,16 @@ export default function App() {
 
   useEffect(() => {
     const { setModel, setInfo } = useStore.getState();
-    api.getConfig().then(applyConfig);
+    // OS theme first, so the first paint already uses the right theme pair.
+    void api
+      .osTheme()
+      .catch(() => "dark")
+      .then((t) => useStore.getState().set({ osLight: t === "light" }))
+      .then(() => api.getConfig())
+      .then(applyConfig);
+    void api.onboardingStatus().then((o) => {
+      if (o.first_run && !useStore.getState().overlay) useStore.getState().set({ overlay: "welcome" });
+    }).catch(() => {});
     api.getInfo().then(setInfo);
     api.getState().then((m) => {
       setModel(m);
@@ -111,6 +128,11 @@ export default function App() {
     const un = [
       listen<Model>("state", (e) => setModel(e.payload)),
       listen<ConfigState>("config", (e) => applyConfig(e.payload)),
+      // Windows switched between light and dark app mode.
+      listen<{ light: boolean }>("os-theme", (e) => {
+        useStore.getState().set({ osLight: e.payload.light });
+        if (lastConfig) applyConfig(lastConfig);
+      }),
       listen<Info>("info", (e) => setInfo(e.payload)),
       // A shortcut pressed while a browser pane's webview had focus (forwarded by the backend).
       listen<string>("app-shortcut", (e) => {
@@ -265,6 +287,8 @@ export default function App() {
         {overlay === "savePrompt" && <SavePromptDialog />}
         {overlay === "searchAll" && <SearchAllPanes />}
         {overlay === "replay" && <ReplayViewer />}
+        {overlay === "saveTemplate" && <SaveTemplateDialog />}
+        {overlay === "welcome" && <Welcome />}
       </Suspense>
       <Announcer />
     </div>

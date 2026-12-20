@@ -44,6 +44,21 @@
       "type": "string",
       "default": "match"
     },
+    "follow_os_theme": {
+      "description": "Follow Windows' light/dark app mode: in light mode use `light_theme` and `light_ui_theme`\ninstead of `theme` and `ui_theme`.",
+      "type": "boolean",
+      "default": false
+    },
+    "light_theme": {
+      "description": "Terminal color theme used while Windows is in light mode (with `follow_os_theme`).",
+      "type": "string",
+      "default": "Hivetty Light"
+    },
+    "light_ui_theme": {
+      "description": "Interface theme used while Windows is in light mode (with `follow_os_theme`): \"match\" or a built-in name.",
+      "type": "string",
+      "default": "match"
+    },
     "terminal": {
       "$ref": "#/$defs/TerminalConfig",
       "default": {
@@ -58,6 +73,27 @@
         "screen_reader": false,
         "inline_images": true,
         "bundled_conpty": true
+      }
+    },
+    "notifications": {
+      "description": "Which events chime or show a Windows notification, and quiet hours.",
+      "$ref": "#/$defs/NotificationsConfig",
+      "default": {
+        "chime": {
+          "agent_finished": true,
+          "agent_waiting": true,
+          "other": true
+        },
+        "toast": {
+          "agent_finished": true,
+          "agent_waiting": true,
+          "other": true
+        },
+        "quiet_hours": {
+          "enabled": false,
+          "start": "22:00",
+          "end": "08:00"
+        }
       }
     },
     "default_profile": {
@@ -128,6 +164,14 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/Prompt"
+      },
+      "default": []
+    },
+    "templates": {
+      "description": "Saved workspace layouts (tabs, splits, commands, browser URLs) to lay out again on any\nfolder: sidebar ▾ menu or the command palette (\"New Workspace from Template\").",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/WorkspaceTemplate"
       },
       "default": []
     },
@@ -377,6 +421,78 @@
         }
       ]
     },
+    "NotificationsConfig": {
+      "type": "object",
+      "properties": {
+        "chime": {
+          "description": "Events that play the attention chime (with `terminal.attention_sound` on).",
+          "$ref": "#/$defs/NotifyEvents",
+          "default": {
+            "agent_finished": true,
+            "agent_waiting": true,
+            "other": true
+          }
+        },
+        "toast": {
+          "description": "Events that show a Windows notification while Hivetty isn't in front.",
+          "$ref": "#/$defs/NotifyEvents",
+          "default": {
+            "agent_finished": true,
+            "agent_waiting": true,
+            "other": true
+          }
+        },
+        "quiet_hours": {
+          "$ref": "#/$defs/QuietHours",
+          "default": {
+            "enabled": false,
+            "start": "22:00",
+            "end": "08:00"
+          }
+        }
+      }
+    },
+    "NotifyEvents": {
+      "description": "Events that can chime or show a toast.",
+      "type": "object",
+      "properties": {
+        "agent_finished": {
+          "description": "A coding agent finished its turn.",
+          "type": "boolean",
+          "default": true
+        },
+        "agent_waiting": {
+          "description": "A coding agent is waiting for you (a permission prompt or a question).",
+          "type": "boolean",
+          "default": true
+        },
+        "other": {
+          "description": "Any other notification: programs (OSC 9/777, `hivetty notify`) and agent messages.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "QuietHours": {
+      "description": "A daily stretch of time without chimes or toasts (notifications are still listed in Hivetty).",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "start": {
+          "description": "Start time, 24-hour \"HH:MM\" local time.",
+          "type": "string",
+          "default": "22:00"
+        },
+        "end": {
+          "description": "End time, \"HH:MM\". May be earlier than `start` (overnight).",
+          "type": "string",
+          "default": "08:00"
+        }
+      }
+    },
     "CustomProfile": {
       "type": "object",
       "properties": {
@@ -577,6 +693,161 @@
       "required": [
         "name",
         "text"
+      ]
+    },
+    "WorkspaceTemplate": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name shown in menus and the command palette.",
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tabs": {
+          "description": "Tabs, left to right.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TemplateTab"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "tabs"
+      ]
+    },
+    "TemplateTab": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layout": {
+          "$ref": "#/$defs/TemplateNode"
+        }
+      },
+      "required": [
+        "layout"
+      ]
+    },
+    "TemplateNode": {
+      "description": "A split or a single pane.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "split"
+            },
+            "axis": {
+              "$ref": "#/$defs/SplitAxis"
+            },
+            "ratio": {
+              "description": "Share of the space (0.05–0.95) given to `a`.",
+              "type": "number",
+              "format": "float",
+              "default": 0.5
+            },
+            "a": {
+              "$ref": "#/$defs/TemplateNode"
+            },
+            "b": {
+              "$ref": "#/$defs/TemplateNode"
+            }
+          },
+          "required": [
+            "type",
+            "axis",
+            "a",
+            "b"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "terminal"
+            },
+            "profile": {
+              "description": "Shell profile id. Unset: the default profile.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "description": "Folder relative to the one the template is applied to (or absolute). Unset: that folder.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "description": "Command typed into the shell when it starts, e.g. \"claude\" or \"pnpm dev\".",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "browser"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "url"
+          ]
+        },
+        {
+          "description": "The working-tree diff of the folder's repository.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "diff"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "SplitAxis": {
+      "description": "Which way a split divides its space.",
+      "oneOf": [
+        {
+          "description": "Side by side: `a` on the left, `b` on the right.",
+          "type": "string",
+          "const": "row"
+        },
+        {
+          "description": "Stacked: `a` on top, `b` below.",
+          "type": "string",
+          "const": "column"
+        }
       ]
     },
     "WindowConfig": {

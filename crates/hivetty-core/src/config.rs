@@ -31,7 +31,16 @@ pub struct Config {
     /// theme's colors, or a built-in name ("Honeycomb", "Propolis", "Night Shift", "Lichen",
     /// "Aubergine", "Contrast", "Beeswax", "Porcelain").
     pub ui_theme: String,
+    /// Follow Windows' light/dark app mode: in light mode use `light_theme` and `light_ui_theme`
+    /// instead of `theme` and `ui_theme`.
+    pub follow_os_theme: bool,
+    /// Terminal color theme used while Windows is in light mode (with `follow_os_theme`).
+    pub light_theme: String,
+    /// Interface theme used while Windows is in light mode (with `follow_os_theme`): "match" or a built-in name.
+    pub light_ui_theme: String,
     pub terminal: TerminalConfig,
+    /// Which events chime or show a Windows notification, and quiet hours.
+    pub notifications: NotificationsConfig,
     /// Profile id for new terminals (e.g. "pwsh", "cmd", "gitbash", "wsl:Ubuntu", or a custom id).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_profile: Option<String>,
@@ -50,6 +59,9 @@ pub struct Config {
     /// Saved prompts and task templates, inserted into the focused terminal from the command
     /// palette or the prompt picker (Ctrl+Alt+P). Projects can add their own in hivetty.json.
     pub prompts: Vec<Prompt>,
+    /// Saved workspace layouts (tabs, splits, commands, browser URLs) to lay out again on any
+    /// folder: sidebar ▾ menu or the command palette ("New Workspace from Template").
+    pub templates: Vec<crate::template::WorkspaceTemplate>,
     pub window: WindowConfig,
     pub updates: UpdatesConfig,
     /// Extra Claude Code and Codex logins. Each workspace can pick one (sidebar → right-click);
@@ -66,7 +78,11 @@ impl Default for Config {
             theme: "Hivetty Dark".into(),
             themes: Vec::new(),
             ui_theme: "match".into(),
+            follow_os_theme: false,
+            light_theme: "Hivetty Light".into(),
+            light_ui_theme: "match".into(),
             terminal: TerminalConfig::default(),
+            notifications: NotificationsConfig::default(),
             default_profile: None,
             profiles: Vec::new(),
             hidden_profiles: Vec::new(),
@@ -75,6 +91,7 @@ impl Default for Config {
             editor: None,
             commands: Vec::new(),
             prompts: Vec::new(),
+            templates: Vec::new(),
             window: WindowConfig::default(),
             updates: UpdatesConfig::default(),
             accounts: AccountsConfig::default(),
@@ -403,6 +420,102 @@ pub struct Prompt {
     pub keybinding: Option<String>,
 }
 
+/// Events that can chime or show a toast.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct NotifyEvents {
+    /// A coding agent finished its turn.
+    pub agent_finished: bool,
+    /// A coding agent is waiting for you (a permission prompt or a question).
+    pub agent_waiting: bool,
+    /// Any other notification: programs (OSC 9/777, `hivetty notify`) and agent messages.
+    pub other: bool,
+}
+
+impl Default for NotifyEvents {
+    fn default() -> Self {
+        NotifyEvents { agent_finished: true, agent_waiting: true, other: true }
+    }
+}
+
+/// What a notification is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyEvent {
+    AgentFinished,
+    AgentWaiting,
+    Other,
+}
+
+impl NotifyEvents {
+    pub fn allows(&self, e: NotifyEvent) -> bool {
+        match e {
+            NotifyEvent::AgentFinished => self.agent_finished,
+            NotifyEvent::AgentWaiting => self.agent_waiting,
+            NotifyEvent::Other => self.other,
+        }
+    }
+}
+
+/// A daily stretch of time without chimes or toasts (notifications are still listed in Hivetty).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct QuietHours {
+    pub enabled: bool,
+    /// Start time, 24-hour "HH:MM" local time.
+    pub start: String,
+    /// End time, "HH:MM". May be earlier than `start` (overnight).
+    pub end: String,
+}
+
+impl Default for QuietHours {
+    fn default() -> Self {
+        QuietHours { enabled: false, start: "22:00".into(), end: "08:00".into() }
+    }
+}
+
+/// "HH:MM" → minutes after midnight.
+pub fn parse_hhmm(s: &str) -> Option<u32> {
+    let (h, m) = s.trim().split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+impl QuietHours {
+    /// Whether `minute` (minutes after local midnight) falls in the quiet stretch.
+    pub fn contains(&self, minute: u32) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let (Some(a), Some(b)) = (parse_hhmm(&self.start), parse_hhmm(&self.end)) else { return false };
+        match a.cmp(&b) {
+            std::cmp::Ordering::Less => (a..b).contains(&minute),
+            std::cmp::Ordering::Greater => minute >= a || minute < b,
+            std::cmp::Ordering::Equal => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct NotificationsConfig {
+    /// Events that play the attention chime (with `terminal.attention_sound` on).
+    pub chime: NotifyEvents,
+    /// Events that show a Windows notification while Hivetty isn't in front.
+    pub toast: NotifyEvents,
+    pub quiet_hours: QuietHours,
+}
+
+impl NotificationsConfig {
+    /// (chime, toast) for an unread notification of kind `e` from a workspace muted or not, at
+    /// local time `minute`.
+    pub fn decide(&self, e: NotifyEvent, muted: bool, minute: u32) -> (bool, bool) {
+        if muted || self.quiet_hours.contains(minute) {
+            return (false, false);
+        }
+        (self.chime.allows(e), self.toast.allows(e))
+    }
+}
+
 /// The Hivetty window.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -591,6 +704,18 @@ fn validate(c: &Config) -> Vec<String> {
     if !builtin_themes().iter().chain(&c.themes).any(|t| t.name == c.theme) {
         w.push(format!("theme `{}` not found; using Hivetty Dark", c.theme));
     }
+    if c.follow_os_theme && !builtin_themes().iter().chain(&c.themes).any(|t| t.name == c.light_theme) {
+        w.push(format!("light_theme `{}` not found; using Hivetty Light", c.light_theme));
+    }
+    let q = &c.notifications.quiet_hours;
+    if q.enabled && (parse_hhmm(&q.start).is_none() || parse_hhmm(&q.end).is_none()) {
+        w.push("notifications.quiet_hours: start and end must be HH:MM (24-hour)".into());
+    }
+    for t in &c.templates {
+        if t.name.trim().is_empty() || t.tabs.is_empty() {
+            w.push("templates need a name and at least one tab".into());
+        }
+    }
     for t in &c.themes {
         for (k, v) in theme_colors(t) {
             if !is_color(v) {
@@ -778,6 +903,22 @@ pub fn builtin_themes() -> Vec<Theme> {
             ["#383a42", "#e45649", "#50a14f", "#c18301", "#0184bc", "#a626a4", "#0997b3", "#fafafa", "#4f525d", "#df6c75", "#98c379", "#e4c07a", "#61afef", "#c577dd", "#56b5c1", "#ffffff"],
         ),
         theme(
+            "Hivetty Light",
+            "#fbf8f1",
+            "#2b2e35",
+            "#b26b00",
+            "#e9b84a55",
+            ["#2b2e35", "#c4323c", "#2e7d36", "#9a6400", "#1d63c4", "#8e3fb5", "#0f7f85", "#d9d4c7", "#6c6f78", "#de4b55", "#3d9a46", "#b97a00", "#3b7ee0", "#a85ad0", "#1a9aa1", "#fffdf8"],
+        ),
+        theme(
+            "Solarized Light",
+            "#fdf6e3",
+            "#657b83",
+            "#586e75",
+            "#eee8d5",
+            ["#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682", "#2aa198", "#eee8d5", "#002b36", "#cb4b16", "#586e75", "#657b83", "#839496", "#6c71c4", "#93a1a1", "#fdf6e3"],
+        ),
+        theme(
             "Solarized Dark",
             "#002b36",
             "#839496",
@@ -959,6 +1100,29 @@ mod tests {
         assert!(l.error.is_none() && l.warnings.is_empty(), "{:?}", l);
         assert!(!l.config.prompts[0].submit);
         assert_eq!(l.config.window.global_hotkey.as_deref(), Some("ctrl+`"));
+    }
+
+    #[test]
+    fn notification_rules() {
+        let mut n = NotificationsConfig::default();
+        assert_eq!(n.decide(NotifyEvent::Other, false, 0), (true, true));
+        assert_eq!(n.decide(NotifyEvent::AgentFinished, true, 0), (false, false));
+        n.chime.agent_finished = false;
+        assert_eq!(n.decide(NotifyEvent::AgentFinished, false, 600), (false, true));
+        n.quiet_hours.enabled = true; // 22:00–08:00
+        assert!(n.quiet_hours.contains(23 * 60) && n.quiet_hours.contains(7 * 60 + 59) && !n.quiet_hours.contains(8 * 60));
+        assert_eq!(n.decide(NotifyEvent::AgentWaiting, false, 3 * 60), (false, false));
+        n.quiet_hours.start = "12:00".into();
+        n.quiet_hours.end = "13:30".into();
+        assert!(n.quiet_hours.contains(12 * 60 + 45) && !n.quiet_hours.contains(13 * 60 + 30));
+        n.quiet_hours.end = "bogus".into();
+        assert!(!n.quiet_hours.contains(12 * 60 + 45));
+        assert_eq!(parse_hhmm("7:05"), Some(425));
+        assert_eq!(parse_hhmm("24:00"), None);
+        let l = load_config(r#"{ "follow_os_theme": true, "light_theme": "Solarized Light", "notifications": { "chime": { "other": false }, "quiet_hours": { "enabled": true } } }"#);
+        assert!(l.error.is_none() && l.warnings.is_empty(), "{:?}", l);
+        assert!(!l.config.notifications.chime.other && l.config.notifications.chime.agent_waiting);
+        assert_eq!(l.config.notifications.quiet_hours.start, "22:00");
     }
 
     #[test]

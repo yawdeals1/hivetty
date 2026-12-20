@@ -206,7 +206,7 @@ pub fn move_surface(app: AppHandle, st: State<'_, AppState>, workspace: Workspac
 }
 
 #[tauri::command(async)]
-pub fn update_workspace(app: AppHandle, st: State<'_, AppState>, workspace: WorkspaceId, name: Option<String>, description: Option<String>, color: Option<String>) {
+pub fn update_workspace(app: AppHandle, st: State<'_, AppState>, workspace: WorkspaceId, name: Option<String>, description: Option<String>, color: Option<String>, muted: Option<bool>) {
     {
         let mut m = st.model.lock();
         let Some(i) = m.ws_index(workspace) else { return };
@@ -219,6 +219,9 @@ pub fn update_workspace(app: AppHandle, st: State<'_, AppState>, workspace: Work
         }
         if let Some(c) = color {
             w.color = Some(c).filter(|c| !c.is_empty());
+        }
+        if let Some(mu) = muted {
+            w.muted = mu;
         }
     }
     emit_state(&app);
@@ -391,6 +394,48 @@ pub fn config_open(app: AppHandle) -> R<()> {
         std::process::Command::new("notepad.exe").arg(&p).spawn().map_err(e)?;
     }
     Ok(())
+}
+
+#[tauri::command(async)]
+pub fn os_theme() -> &'static str {
+    if crate::ostheme::is_light() {
+        "light"
+    } else {
+        "dark"
+    }
+}
+
+#[tauri::command(async)]
+pub fn onboarding_status() -> crate::onboarding::Status {
+    crate::onboarding::status()
+}
+
+#[tauri::command(async)]
+pub fn onboarding_hooks_setup() -> R<String> {
+    crate::onboarding::hooks_setup()
+}
+
+#[tauri::command(async)]
+pub fn onboarding_path_setup() -> R<String> {
+    crate::onboarding::path_setup()
+}
+
+#[tauri::command(async)]
+pub fn onboarding_done() -> R<()> {
+    crate::onboarding::done()
+}
+
+// ---- workspace templates ----
+
+#[tauri::command(async)]
+pub fn template_capture(st: State<'_, AppState>, workspace: WorkspaceId, name: String) -> R<hivetty_core::template::Captured> {
+    hivetty_core::template::capture(&st.model.lock(), workspace, &name).ok_or_else(|| "nothing in this workspace can go in a template".to_string())
+}
+
+/// Lay a template out as a new workspace on `folder`.
+#[tauri::command(async)]
+pub fn template_apply(app: AppHandle, template: hivetty_core::template::WorkspaceTemplate, folder: String) -> R<WorkspaceId> {
+    app::apply_template(&app, &template, &folder)
 }
 
 #[tauri::command(async)]

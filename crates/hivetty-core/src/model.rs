@@ -163,6 +163,9 @@ pub struct Workspace {
     /// Set for agent workspaces created on their own git worktree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeInfo>,
+    /// Notifications here still mark the workspace but never chime or show a Windows toast.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -282,7 +285,7 @@ impl Model {
     pub fn new_workspace(&mut self, name: Option<String>, kind: PaneKind) -> (WorkspaceId, PaneId) {
         let (surface, pane) = self.new_surface_struct(kind);
         let name = name.unwrap_or_else(|| format!("Workspace {}", self.workspaces.len() + 1));
-        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: surface.id, surfaces: vec![surface], remote: None, folder: None, accounts: Default::default(), worktree: None };
+        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: surface.id, surfaces: vec![surface], remote: None, folder: None, accounts: Default::default(), worktree: None, muted: false };
         let id = ws.id;
         self.workspaces.push(ws);
         self.active_workspace = Some(id);
@@ -314,7 +317,7 @@ impl Model {
             surfaces.push(Surface { id: Uuid::new_v4(), title: None, root: Node::leaf(id), focused: id, zoomed: None });
         }
         let first = surfaces.first()?.id;
-        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: first, surfaces, remote: None, folder: None, accounts: Default::default(), worktree: None };
+        let ws = Workspace { id: Uuid::new_v4(), name, description: None, color: None, active_surface: first, surfaces, remote: None, folder: None, accounts: Default::default(), worktree: None, muted: false };
         let id = ws.id;
         self.workspaces.push(ws);
         self.active_workspace.get_or_insert(id);

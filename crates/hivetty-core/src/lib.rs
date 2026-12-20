@@ -14,3 +14,4 @@ pub mod protocol;
 pub mod redact;
 pub mod remote;
 pub mod session;
+pub mod template;

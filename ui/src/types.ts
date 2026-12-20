@@ -176,6 +176,8 @@ export interface Workspace {
   accounts?: Record<string, string>;
   /** agent workspace on its own git worktree */
   worktree?: WorktreeInfo;
+  /** notifications here never chime or toast */
+  muted?: boolean;
 }
 
 export type AccountTool = "claude" | "codex";
@@ -332,6 +334,12 @@ export interface Config {
   themes: Theme[];
   /** interface theme name, or "match" to follow the terminal theme */
   ui_theme: string;
+  /** use light_theme / light_ui_theme while Windows is in light mode */
+  follow_os_theme?: boolean;
+  light_theme?: string;
+  light_ui_theme?: string;
+  notifications?: NotificationsConfig;
+  templates?: WorkspaceTemplate[];
   terminal: { scrollback: number; copy_on_select: boolean; confirm_multiline_paste: boolean; bell: "attention" | "sound" | "none"; attention_sound: boolean; tmux_shim: boolean; agent_hooks: boolean; wsl_shell_integration: boolean; screen_reader: boolean; inline_images: boolean; bundled_conpty: boolean };
   default_profile?: string;
   profiles: { id: string; name: string; command: string; args: string[]; shell?: string; cwd?: string; env?: Record<string, string> }[];
@@ -344,6 +352,54 @@ export interface Config {
   window: { global_hotkey?: string; hotkey_minimizes: boolean };
   updates: { channel: "stable" | "nightly"; check: boolean; endpoint?: string };
   accounts: { claude: Account[]; codex: Account[]; default_claude?: string; default_codex?: string };
+}
+
+export interface NotifyEvents {
+  agent_finished: boolean;
+  agent_waiting: boolean;
+  other: boolean;
+}
+
+export interface NotificationsConfig {
+  chime: NotifyEvents;
+  toast: NotifyEvents;
+  quiet_hours: { enabled: boolean; start: string; end: string };
+}
+
+export type TemplateNode =
+  | { type: "split"; axis: Axis; ratio?: number; a: TemplateNode; b: TemplateNode }
+  | { type: "terminal"; profile?: string | null; cwd?: string | null; command?: string | null }
+  | { type: "browser"; url: string }
+  | { type: "diff" };
+
+export interface WorkspaceTemplate {
+  name: string;
+  description?: string | null;
+  tabs: { title?: string | null; layout: TemplateNode }[];
+}
+
+/** template_capture: the template plus the pane behind each terminal/browser leaf */
+export interface CapturedTemplate {
+  template: WorkspaceTemplate;
+  panes: Id[];
+  base: string | null;
+}
+
+export interface OnboardingAgent {
+  id: string;
+  label: string;
+  found: boolean;
+  installed: boolean;
+  file: string;
+}
+
+export interface OnboardingStatus {
+  first_run: boolean;
+  agents: OnboardingAgent[];
+  cli: string | null;
+  bin_dir: string | null;
+  on_path: boolean;
+  dev: boolean;
 }
 
 export interface UpdateStatus {

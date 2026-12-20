@@ -34,6 +34,30 @@ export function pickTheme(c: Pick<Config, "theme" | "themes">, builtin: Theme[])
   return [...c.themes].reverse().find((t) => t.name === c.theme) ?? builtin.find((t) => t.name === c.theme) ?? builtin[0];
 }
 
+/** The config with the light theme pair swapped in when following Windows' light mode. */
+export function effectiveConfig<T extends Pick<Config, "theme" | "ui_theme" | "follow_os_theme" | "light_theme" | "light_ui_theme">>(c: T, osLight: boolean): T {
+  if (!c.follow_os_theme || !osLight) return c;
+  return { ...c, theme: c.light_theme || "Hivetty Light", ui_theme: c.light_ui_theme || "match" };
+}
+
+/** Minutes after midnight for "HH:MM", or null. */
+export function parseHhmm(s: string): number | null {
+  const m = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(s);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  return h < 24 && min < 60 ? h * 60 + min : null;
+}
+
+/** Same rule as hivetty-core's QuietHours::contains. */
+export function inQuietHours(q: { enabled: boolean; start: string; end: string } | undefined, minute: number): boolean {
+  if (!q?.enabled) return false;
+  const a = parseHhmm(q.start);
+  const b = parseHhmm(q.end);
+  if (a === null || b === null || a === b) return false;
+  return a < b ? minute >= a && minute < b : minute >= a || minute < b;
+}
+
 /** Text written after restored scrollback: reset attributes/modes, a divider, then enough
  *  newlines to push it all into scrollback (the new shell owns the whole viewport). */
 export function restoreTrailer(rows: number, stamp: string): string {

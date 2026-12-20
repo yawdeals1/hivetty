@@ -67,6 +67,17 @@ impl From<HookAgent> for hivetty_core::hooks::Agent {
 }
 
 #[derive(Subcommand)]
+enum TemplateAction {
+    /// List saved workspace templates
+    List,
+    /// Open a new workspace laid out from a template (default folder: the current directory)
+    Apply {
+        name: String,
+        folder: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum RecordAction {
     /// Start recording (default: this pane, to Documents\Hivetty\recordings)
     Start {
@@ -243,6 +254,11 @@ enum Cmd {
         #[command(subcommand)]
         action: RecordAction,
     },
+    /// Workspace templates saved in Hivetty (tabs, splits, commands, browser URLs)
+    Template {
+        #[command(subcommand)]
+        action: TemplateAction,
+    },
     /// Upload files to an ssh pane's remote directory (like dropping them on it)
     Upload {
         files: Vec<String>,
@@ -325,7 +341,11 @@ enum HooksAction {
         agent: Option<HookAgent>,
     },
     /// Show which agents have Hivetty hooks installed
-    Status,
+    Status {
+        /// Print JSON: [{ "id", "label", "found", "installed", "file" }]
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn joined(v: &[String]) -> Option<String> {
@@ -391,7 +411,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Hooks { action } => match action {
             HooksAction::Setup { agent } => hooks_cmd::setup(agent.map(Into::into)),
             HooksAction::Remove { agent } => hooks_cmd::remove(agent.map(Into::into)),
-            HooksAction::Status => hooks_cmd::status(),
+            HooksAction::Status { json } => hooks_cmd::status(json),
         },
         Cmd::Host { action } => host_cmd::run(action, j),
         Cmd::SetupPath { dir, add, machine, .. } => setup_path::run(&dir, add, machine),
@@ -562,6 +582,24 @@ fn run(cli: Cli) -> Result<()> {
                     let v = c.call("workspace.rename", json!({ "workspace": workspace, "name": name, "description": description }))?;
                     print(j, &v, |_| {});
                 }
+                Cmd::Template { action } => match action {
+                    TemplateAction::List => {
+                        let v = c.call("template.list", json!({}))?;
+                        print(j, &v, |v| {
+                            for t in v.as_array().into_iter().flatten() {
+                                println!("{}", t["name"].as_str().unwrap_or_default());
+                            }
+                        });
+                    }
+                    TemplateAction::Apply { name, folder } => {
+                        let folder = match folder {
+                            Some(f) => std::fs::canonicalize(&f).map(|p| p.display().to_string().trim_start_matches(r"\\?\").to_string()).unwrap_or(f),
+                            None => std::env::current_dir()?.display().to_string(),
+                        };
+                        let v = c.call("template.apply", json!({ "name": name, "folder": folder }))?;
+                        print(j, &v, |v| println!("{}", v["workspace"].as_str().unwrap_or_default()));
+                    }
+                },
                 Cmd::Record { action } => match action {
                     RecordAction::Start { pane, out } => {
                         let v = c.call("record.start", json!({ "pane": pane, "out": out }))?;

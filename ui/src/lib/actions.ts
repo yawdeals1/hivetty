@@ -206,6 +206,19 @@ export function buildActions(): Action[] {
     { id: "sidebar.toggle", title: "Toggle Sidebar", run: () => st().set({ sidebarOpen: !st().sidebarOpen }) },
     { id: "files.toggle", title: "Toggle File Explorer", run: () => st().set({ filesOpen: !st().filesOpen }) },
     { id: "folder.open", title: "Open Folder…", detail: "new workspace in a folder", run: () => openFolder() },
+    { id: "template.save", title: "Save Workspace as Template…", detail: "tabs, splits, commands and URLs, to reuse on any folder", run: () => st().set({ overlay: "saveTemplate" }) },
+    { id: "template.manage", title: "Manage Workspace Templates", detail: "Settings → Templates", run: () => st().set({ overlay: "settings", settingsSection: "templates" }) },
+    {
+      id: "workspace.toggleMute",
+      title: activeWorkspace(st().model)?.muted ? "Unmute This Workspace" : "Mute This Workspace",
+      detail: "no chimes or Windows notifications from it",
+      run: () => {
+        const w = activeWorkspace(st().model);
+        if (w) return api.updateWorkspace(w.id, { muted: !w.muted });
+      },
+    },
+    { id: "notifications.settings", title: "Notification Settings", detail: "chimes, Windows notifications, quiet hours", run: () => st().set({ overlay: "settings", settingsSection: "notifications" }) },
+    { id: "welcome.open", title: "Welcome & Setup", detail: "agent notification hooks, PATH, shortcuts", run: () => st().set({ overlay: "welcome" }) },
     { id: "find.open", title: "Find in Terminal", run: () => st().set({ overlay: "find" }) },
     { id: "findFiles.open", title: "Find in Files", run: () => st().set({ overlay: "findFiles" }) },
     { id: "settings.open", title: "Settings", run: () => st().set({ overlay: "settings" }) },
@@ -299,6 +312,14 @@ export function buildActions(): Action[] {
       title: `Prompt: ${p.name}`,
       detail: p.description || p.text.split("\n")[0].slice(0, 80),
       run: () => insertPrompt(p),
+    });
+  }
+  for (const t of st().config?.config.templates ?? []) {
+    list.push({
+      id: `template.apply.${t.name}`,
+      title: `New Workspace from Template: ${t.name}`,
+      detail: "pick a folder",
+      run: () => import("../components/Templates").then((m) => m.applyTemplate(t)),
     });
   }
   for (const p of st().info?.profiles ?? []) {

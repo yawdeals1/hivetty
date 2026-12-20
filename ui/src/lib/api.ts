@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Loc, RepoDiff, UsageSummary, WorktreeState, WorktreeSuggestion } from "../types";
+import type { CapturedTemplate, Loc, OnboardingStatus, RepoDiff, UsageSummary, WorkspaceTemplate, WorktreeState, WorktreeSuggestion } from "../types";
 import type { Account, AccountStatus, AgentImage, AccountTool, BrowserProfile, FsEntry, FsStat, ConfigState, CustomCommand, Dir, FindMessage, FindOpts, Prompt, HostStatus, Id, ImportReport, Info, Model, Theme, UpdateStatus } from "../types";
 
 export const api = {
@@ -23,7 +23,7 @@ export const api = {
   cycleWorkspace: (step: number) => invoke("cycle_workspace", { step }),
   cycleSurface: (step: number) => invoke("cycle_surface", { step }),
   moveWorkspace: (workspace: Id, to: number) => invoke("move_workspace", { workspace, to }),
-  updateWorkspace: (workspace: Id, patch: { name?: string; description?: string; color?: string }) =>
+  updateWorkspace: (workspace: Id, patch: { name?: string; description?: string; color?: string; muted?: boolean }) =>
     invoke("update_workspace", { workspace, ...patch }),
   renameSurface: (surface: Id, title: string) => invoke("rename_surface", { surface, title }),
   markAllRead: () => invoke("mark_all_read"),
@@ -126,5 +126,12 @@ export const api = {
     invoke("git_act", { root, sig, section, path, hunk, action }),
   locCount: (dir: string) => invoke<Loc>("loc_count", { dir }),
   diffOpen: (dir?: string, near?: Id) => invoke<Id>("diff_open", { dir, near }),
+  osTheme: () => invoke<"light" | "dark">("os_theme"),
+  onboardingStatus: () => invoke<OnboardingStatus>("onboarding_status"),
+  onboardingHooksSetup: () => invoke<string>("onboarding_hooks_setup"),
+  onboardingPathSetup: () => invoke<string>("onboarding_path_setup"),
+  onboardingDone: () => invoke("onboarding_done"),
+  templateCapture: (workspace: Id, name: string) => invoke<CapturedTemplate>("template_capture", { workspace, name }),
+  templateApply: (template: WorkspaceTemplate, folder: string) => invoke<Id>("template_apply", { template, folder }),
   browserSuggest: (query: string) => invoke<{ url: string; title: string }[]>("browser_suggest", { query }),
 };

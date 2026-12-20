@@ -184,22 +184,81 @@ pub fn emit_state(app: &AppHandle) {
 pub fn deliver_notification(app: &AppHandle, pane: PaneId, title: Option<String>, body: String) -> Option<hivetty_core::model::Notification> {
     let st = app.state::<AppState>();
     let focused = st.focused.load(Ordering::Relaxed);
-    let (n, ws_name, approve) = {
+    let (n, ws_name, approve, event, muted) = {
         let mut m = st.model.lock();
-        let n = m.notify(pane, title, body, now_ms(), focused)?;
-        let ws_name = m.ws_index(n.workspace).map(|i| m.workspaces[i].name.clone()).unwrap_or_default();
-        let approve = m.panes.get(&pane).and_then(|p| p.status.as_ref()).is_some_and(|s| s.state == hivetty_core::model::AgentState::Waiting);
-        (n, ws_name, approve)
+        let now = now_ms();
+        let n = m.notify(pane, title, body, now, focused)?;
+        let (ws_name, muted) = m.ws_index(n.workspace).map(|i| (m.workspaces[i].name.clone(), m.workspaces[i].muted)).unwrap_or_default();
+        let status = m.panes.get(&pane).and_then(|p| p.status.as_ref());
+        let approve = status.is_some_and(|s| s.state == hivetty_core::model::AgentState::Waiting);
+        (n, ws_name, approve, notify_event(status, now), muted)
     };
     let _ = app.emit("notification", &n);
     if !n.read {
-        crate::notify_os::toast(app, &n, &ws_name, focused, approve);
-        if st.config.lock().config.terminal.attention_sound {
+        let (chime, toast, sound_on) = {
+            let c = &st.config.lock().config;
+            let (chime, toast) = c.notifications.decide(event, muted, local_minute());
+            (chime, toast, c.terminal.attention_sound)
+        };
+        if toast {
+            crate::notify_os::toast(app, &n, &ws_name, focused, approve);
+        }
+        if chime && sound_on {
             crate::notify_os::attention_sound();
         }
     }
     emit_state(app);
     Some(n)
+}
+
+/// Lay a workspace template out as a new workspace on `folder` and start its panes.
+pub fn apply_template(app: &AppHandle, template: &hivetty_core::template::WorkspaceTemplate, folder: &str) -> Result<WorkspaceId, String> {
+    let path = std::path::Path::new(folder);
+    if !path.is_dir() {
+        return Err(format!("{folder} isn't a folder"));
+    }
+    let st = app.state::<AppState>();
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.to_string());
+    let default_profile = st.default_profile.lock().clone();
+    let (ws, panes) = hivetty_core::template::instantiate(&mut st.model.lock(), template, folder, name, &default_profile).ok_or("the template has no tabs")?;
+    let mut failed = Vec::new();
+    for p in panes {
+        if let Err(err) = start_pane(app, p) {
+            failed.push(err.to_string());
+        }
+    }
+    emit_state(app);
+    if let Some(f) = failed.first() {
+        return Err(format!("some panes didn't start: {f}"));
+    }
+    Ok(ws)
+}
+
+/// What a notification is about, from the agent state its hook reported just before it.
+fn notify_event(status: Option<&hivetty_core::model::AgentStatus>, now: u64) -> hivetty_core::config::NotifyEvent {
+    use hivetty_core::config::NotifyEvent;
+    use hivetty_core::model::AgentState;
+    match status {
+        // a state from long ago belongs to an earlier turn, not to this notification
+        Some(s) if now.saturating_sub(s.since) < 15_000 => match s.state {
+            AgentState::Waiting => NotifyEvent::AgentWaiting,
+            AgentState::Finished => NotifyEvent::AgentFinished,
+            _ => NotifyEvent::Other,
+        },
+        _ => NotifyEvent::Other,
+    }
+}
+
+/// Minutes after local midnight (for quiet hours).
+pub fn local_minute() -> u32 {
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    // SAFETY: GetLocalTime only writes the SYSTEMTIME it is given.
+    let t = unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        t
+    };
+    t.wHour as u32 * 60 + t.wMinute as u32
 }
 
 pub fn focus_window(app: &AppHandle) {

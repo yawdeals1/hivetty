@@ -348,6 +348,27 @@ pub fn dispatch(app: &AppHandle, method: &str, params: Value) -> RpcResult {
             Ok(json!({ "workspace": ws, "pane": pane }))
         }
 
+        "template.list" => {
+            let c = st.config.lock();
+            Ok(json!(c.config.templates.iter().map(|t| json!({ "name": t.name, "tabs": t.tabs.len() })).collect::<Vec<_>>()))
+        }
+
+        "template.apply" => {
+            #[derive(Deserialize)]
+            struct P {
+                name: String,
+                folder: String,
+            }
+            let a: P = p(params)?;
+            let t = {
+                let c = st.config.lock();
+                c.config.templates.iter().find(|t| t.name.eq_ignore_ascii_case(a.name.trim())).cloned()
+            };
+            let t = t.ok_or((codes::NOT_FOUND, format!("no template named {}", a.name)))?;
+            let ws = app::apply_template(app, &t, &a.folder).map_err(|e| (codes::INTERNAL, e))?;
+            Ok(json!({ "workspace": ws }))
+        }
+
         "workspace.ssh" => {
             #[derive(Deserialize)]
             struct P {

@@ -3,7 +3,7 @@ import { parseAgentImagePath } from "../lib/agentimages";
 import type { UsageSummary } from "../types";
 import type { ConfigState, CustomCommand, Id, Info, Model, Pane, PaneStatus, Prompt, Surface, UpdateStatus, Workspace } from "../types";
 
-export type Overlay = null | "palette" | "prompts" | "promptInput" | "savePrompt" | "rename" | "find" | "searchAll" | "history" | "replay" | "settings" | "findFiles" | "board" | "newAgent" | "removeWorktree";
+export type Overlay = null | "palette" | "prompts" | "promptInput" | "savePrompt" | "rename" | "find" | "searchAll" | "history" | "replay" | "settings" | "findFiles" | "board" | "newAgent" | "removeWorktree" | "saveTemplate" | "welcome";
 
 interface UiState {
   model: Model;
@@ -49,6 +49,8 @@ interface UiState {
   newAgentDir: string | null;
   /** "Remove worktree" dialog: its workspace */
   removeWorktree: Id | null;
+  /** Windows is in light app mode (for follow_os_theme) */
+  osLight: boolean;
   setModel: (m: Model) => void;
   setInfo: (i: Info) => void;
   setConfig: (c: ConfigState) => void;
@@ -82,6 +84,7 @@ export const useStore = create<UiState>((set) => ({
   broadcast: { open: false, panes: [] },
   newAgentDir: null,
   removeWorktree: null,
+  osLight: false,
   setModel: (model) => set({ model }),
   setInfo: (info) => set({ info }),
   setConfig: (config) => set({ config, fontSize: config.config.font.size }),

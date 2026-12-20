@@ -30,6 +30,8 @@ mod usage;
 mod worktree;
 mod hotkey;
 mod recording;
+mod onboarding;
+mod ostheme;
 
 use app::AppState;
 use tauri::Manager;
@@ -69,6 +71,7 @@ pub fn run() {
             }
             updater::start(handle.clone());
             agent_hooks::ensure(&handle);
+            ostheme::watch(handle.clone());
             accounts::ensure_hooks(&handle);
             agents::init_toasts(&handle);
             usage::warm(handle.clone());
@@ -235,6 +238,13 @@ pub fn run() {
             commands::git_act,
             commands::loc_count,
             commands::diff_open,
+            commands::os_theme,
+            commands::onboarding_status,
+            commands::onboarding_hooks_setup,
+            commands::onboarding_path_setup,
+            commands::onboarding_done,
+            commands::template_capture,
+            commands::template_apply,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hivetty");

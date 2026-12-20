@@ -9,7 +9,10 @@ import { AttentionMenu } from "./AttentionMenu";
 import { chordsFor, prettyChord } from "../lib/keymap";
 import { useReorder } from "../lib/reorder";
 import { addTokens, fmtCost, fmtTokens, openDiff, openNewAgent, openRemoveWorktree, STATE_LABELS, tokensTitle, totalTokens, ZERO } from "../lib/agents";
-import type { AgentState } from "../types";
+import type { AgentState, WorkspaceTemplate } from "../types";
+
+const NO_TEMPLATES: WorkspaceTemplate[] = [];
+const applyTemplate = (t: WorkspaceTemplate) => import("./Templates").then((m) => m.applyTemplate(t));
 
 const COLORS = ["", "#f5b53d", "#5fa8ff", "#8fd18b", "#ef6b73", "#c98bf5", "#5fd1d1"];
 
@@ -21,6 +24,7 @@ export function Sidebar() {
     if (w) api.moveWorkspace(w.id, to);
   });
   const [menu, setMenu] = useState(false);
+  const templates = useStore((s) => s.config?.config.templates) ?? NO_TEMPLATES;
 
   return (
     <aside className="sidebar" aria-label="Workspaces">
@@ -51,6 +55,32 @@ export function Sidebar() {
                   {p.name}
                 </div>
               ))}
+              <div className="menu-sep" />
+              <div className="menu-label">From template</div>
+              {templates.map((t) => (
+                <div
+                  key={t.name}
+                  className="menu-item"
+                  title={`Lay out “${t.name}” on a folder you pick`}
+                  onClick={() => {
+                    setMenu(false);
+                    void applyTemplate(t);
+                  }}
+                >
+                  {t.name}…
+                </div>
+              ))}
+              {model.workspaces.length > 0 && (
+                <div
+                  className="menu-item dim-item"
+                  onClick={() => {
+                    setMenu(false);
+                    useStore.getState().set({ overlay: "saveTemplate" });
+                  }}
+                >
+                  Save current workspace as template…
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -287,6 +317,7 @@ function WorkspaceItem({
         ) : (
           <span className="ws-name">{ws.name}</span>
         )}
+        {ws.muted && <MutedIcon />}
         {running && <span className="ws-running" title="Command running" />}
         {unread > 0 && <span className="badge">{unread}</span>}
       </div>
@@ -408,6 +439,12 @@ Right-click the workspace to change it`}>
               Remove worktree…
             </div>
           )}
+          <div className="menu-item" onClick={() => { setCtx(null); void api.updateWorkspace(ws.id, { muted: !ws.muted }); }}>
+            {ws.muted ? "Unmute notifications" : "Mute notifications"}
+          </div>
+          <div className="menu-item" onClick={() => { setCtx(null); api.activateWorkspace(ws.id); useStore.getState().set({ overlay: "saveTemplate" }); }}>
+            Save as template…
+          </div>
           <div className="menu-sep" />
           <AccountMenu ws={ws} cfg={cfg} onDone={() => setCtx(null)} />
           <div className="menu-sep" />
@@ -453,6 +490,16 @@ function FloatingMenu({ at, onClose, children }: { at: { x: number; y: number };
     <div ref={ref} className="menu ctx" role="menu" style={pos} onClick={stop} onPointerDown={stop} onDoubleClick={stop} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
       {children}
     </div>
+  );
+}
+
+function MutedIcon() {
+  return (
+    <svg className="ws-muted" width="12" height="12" viewBox="0 0 16 16" role="img" aria-label="Muted">
+      <title>Notifications muted</title>
+      <path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor" />
+      <path d="M11 6l4 4M15 6l-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
   );
 }
 

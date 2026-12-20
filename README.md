@@ -16,6 +16,15 @@ you when one of them needs you, and it can keep their shells running after you c
 - **Agent notifications.** Hooks for six coding agents send a notification and play a chime
   when a pane you aren't looking at needs attention. `hivetty jump` takes you to the most recent
   unread one.
+- **Notification rules** (Settings → Notifications). You choose which events chime and which pop
+  up a Windows notification (agent needs you, agent finished, other). You can also set daily
+  quiet hours and mute a workspace from its right-click menu.
+- **Workspace templates.** Save a layout, for example an agent on the left, a dev server top right
+  and a browser bottom right, with each pane's command and URL. You can reapply it to any folder
+  from the ▾ next to + in the sidebar, the command palette, or `hivetty template apply <name>`.
+- **First-run setup.** A welcome screen checks for Claude Code and Codex, offers to install the
+  notification hooks and put `hivetty` on `PATH`, and lists the main shortcuts. You can reopen it
+  with "Welcome & Setup" in the command palette.
 - **Agent status board** (Ctrl+Shift+A). Every agent in one grid: working, waiting for
   approval, finished or idle, with elapsed time, branch, last message and token use. The
   sidebar shows the same states per workspace.
@@ -73,7 +82,10 @@ you when one of them needs you, and it can keep their shells running after you c
 - **Secret redaction.** Values that look like secrets are masked before session files and
   scrollback are written to disk.
 - **Custom commands per project.** Define them in a project's `hivetty.json`.
-- **Themes, image paste, and in-app updates.** Updates come on a stable or nightly channel.
+- **Light and dark themes.** There are dark and light terminal and interface themes. With
+  "Follow Windows" (Settings → Appearance), Hivetty switches between a dark pair and a light pair
+  of themes when Windows changes app mode.
+- **Image paste and in-app updates.** Updates come on a stable or nightly channel.
 
 ## Install
 
@@ -98,6 +110,7 @@ hivetty send --pane <id> npm test   # type into a pane (ids from `hivetty ls`)
 hivetty read --pane <id>       # print a pane's screen
 hivetty notify --title CI Build finished
 hivetty ssh user@host --cwd ~/app
+hivetty template apply "Agent + dev"   # new workspace from a saved template, in this folder
 hivetty config path            # where the settings file lives
 hivetty update check
 ```
