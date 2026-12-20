@@ -173,6 +173,12 @@ pub struct LimitHit {
     /// Byte offset of the line in its file.
     #[serde(skip)]
     pub at: u64,
+    /// The line was written by another session than its file's: a fork carried it along.
+    #[serde(skip)]
+    pub forked: bool,
+    /// Session that wrote the line, when it says.
+    #[serde(skip)]
+    pub session: Option<String>,
 }
 
 #[derive(Default)]
@@ -290,7 +296,7 @@ impl FileIndex {
             if text.contains("usage limit") {
                 // the reset time is in the latest rate limits, when Codex sent them
                 let until = self.limits.as_ref().and_then(|(_, l)| l.iter().filter_map(|r| r.resets_at).filter(|t| *t > ts).max()).unwrap_or(ts + HOUR);
-                self.note_limit(LimitHit { ts, until, kind: "usage".into(), at });
+                self.note_limit(LimitHit { ts, until, kind: "usage".into(), at, forked: false, session: None });
             }
             return;
         }
@@ -326,7 +332,7 @@ impl FileIndex {
             }
             if let Some(full) = out.iter().filter(|r| r.used_percent >= 100.0).max_by_key(|r| r.resets_at.unwrap_or(0)) {
                 let until = full.resets_at.filter(|t| *t > ts).unwrap_or(ts + HOUR);
-                self.note_limit(LimitHit { ts, until, kind: full.label.clone(), at });
+                self.note_limit(LimitHit { ts, until, kind: full.label.clone(), at, forked: false, session: None });
             }
             if !out.is_empty() {
                 self.limits = Some((ts, out));
@@ -365,7 +371,8 @@ fn claude_limit(v: &Value, ts: u64, at: u64) -> Option<LimitHit> {
         .or_else(|| reset_from_text(&lower, ts))
         .filter(|u| *u > ts)
         .unwrap_or(if kind == "five_hour" { ts + BLOCK } else { ts + HOUR });
-    Some(LimitHit { ts, until, kind, at })
+    let session = v.get("session_id").and_then(Value::as_str).map(str::to_string);
+    Some(LimitHit { ts, until, kind, at, forked: false, session })
 }
 
 /// "... resets 4:50pm (Africa/Accra)" -> the next 4:50pm local time after `ts`.
@@ -723,14 +730,24 @@ pub fn session_location(dirs: &[(String, String, String, PathBuf)], agent: &str,
     Some(SessionLoc { account: idx, files: paths, limit })
 }
 
-/// The newest limit hit anywhere in an account's recent transcripts (sessions run outside
-/// Hivetty included). Uses what the indexer already read.
-pub fn account_limit(tool: &str, dir: &Path, since: u64) -> Option<LimitHit> {
-    let paths = if tool == "codex" { codex_files(dir, since) } else { claude_files(dir, since) };
-    let all = files().lock();
-    let hits: Vec<(PathBuf, LimitHit)> = paths.into_iter().filter_map(|p| all.get(&p).and_then(|i| i.limit.clone()).map(|l| (p, l))).collect();
-    drop(all);
-    hits.into_iter().filter(|(p, l)| l.ts >= since && !is_foreign(p, l.at)).map(|(_, l)| l).max_by_key(|l| l.ts)
+/// Limit hits in an account's transcripts touched since `since` (the newest one per file,
+/// sessions run outside Hivetty included). Reads what the indexer hasn't yet.
+pub fn account_limits(tool: &str, dir: &Path, since: u64) -> Vec<LimitHit> {
+    let (paths, kind) = if tool == "codex" { (codex_files(dir, since), Kind::Codex) } else { (claude_files(dir, since), Kind::Claude) };
+    paths
+        .into_iter()
+        .filter_map(|p| {
+            let mut hit = indexed(&p, kind).limit.filter(|l| !is_foreign(&p, l.at))?;
+            hit.forked = is_forked(&p, hit.session.as_deref());
+            Some(hit)
+        })
+        .collect()
+}
+
+/// Whether a line written by `session` got into `path` by forking that session. Subagent files
+/// (`<session>/subagents/*.jsonl`) are named differently but belong to their session.
+fn is_forked(path: &Path, session: Option<&str>) -> bool {
+    session.is_some_and(|s| !path.components().any(|c| c.as_os_str().to_string_lossy().trim_end_matches(".jsonl") == s))
 }
 
 // ---- daily history ----

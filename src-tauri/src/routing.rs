@@ -12,6 +12,10 @@
 //! - When the reset time passes the limit is dropped, workspaces go back to their accounts, and
 //!   moved sessions are moved back once they sit idle.
 //!
+//! A transcript can be copied (a moved session) or forked into another account's folder, old
+//! limit message included. So every hit is claimed once, by the account it happened on
+//! (`State::claim`); the same hit seen under another account is a copy and says nothing about it.
+//!
 //! State is kept in `<data>/routing.json`, so a restart remembers limits and moved sessions.
 
 use crate::app::{emit_state, now_ms, AppState};
@@ -31,6 +35,10 @@ use tauri::{AppHandle, Manager};
 const MINUTE: u64 = 60_000;
 /// A limit hit older than this when first seen is history, not news.
 const FRESH: u64 = 30 * MINUTE;
+/// How far back the first scan looks for limits still in force.
+const LOOK_BACK: u64 = 7 * 86_400_000;
+/// Claimed hits are remembered longer than any limit lasts.
+const KEEP_HITS: u64 = 8 * 86_400_000;
 /// How long a moved session must sit idle before it is moved back.
 const IDLE_BEFORE_MOVE_BACK: u64 = 2 * MINUTE;
 
@@ -55,9 +63,30 @@ struct Moved {
     at: u64,
 }
 
+/// A limit hit and the account it happened on. Copies of a transcript keep the timestamp
+/// (milliseconds), so it identifies the hit.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct Claimed {
+    tool: String,
+    id: String,
+    ts: u64,
+}
+
+#[derive(Debug, PartialEq)]
+enum Claim {
+    /// Not seen before: now belongs to this account.
+    New,
+    /// Already known for this account.
+    Known,
+    /// Another account's hit, in a copied or forked transcript.
+    Copy,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct State {
     limits: Vec<Limit>,
+    #[serde(default)]
+    hits: Vec<Claimed>,
     moved: Vec<Moved>,
     /// Agent session id -> timestamp of the newest limit hit already acted on.
     handled: HashMap<String, u64>,
@@ -66,13 +95,37 @@ struct State {
     busy: Vec<PaneId>,
 }
 
+impl State {
+    fn claim(&mut self, tool: &str, id: &str, ts: u64) -> Claim {
+        match self.hits.iter().find(|h| h.tool == tool && h.ts == ts) {
+            Some(h) if h.id == id => Claim::Known,
+            Some(_) => Claim::Copy,
+            None => {
+                self.hits.push(Claimed { tool: tool.into(), id: id.into(), ts });
+                Claim::New
+            }
+        }
+    }
+
+    /// Repair state saved before hits were claimed: one hit could mark two accounts. The first
+    /// one recorded is where it happened; the others only held a copy.
+    fn repaired(mut self) -> Self {
+        for l in std::mem::take(&mut self.limits) {
+            if self.claim(&l.tool, &l.id, l.hit_at) != Claim::Copy {
+                self.limits.push(l);
+            }
+        }
+        self
+    }
+}
+
 fn state_file() -> PathBuf {
     crate::config::data_dir().join("routing.json")
 }
 
 fn state() -> &'static Mutex<State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(std::fs::read_to_string(state_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()))
+    S.get_or_init(|| Mutex::new(std::fs::read_to_string(state_file()).ok().and_then(|t| serde_json::from_str::<State>(&t).ok()).unwrap_or_default().repaired()))
 }
 
 fn save(s: &State) {
@@ -164,23 +217,20 @@ fn changed(app: &AppHandle) {
     let _ = app.emit("routing-changed", ());
 }
 
-/// Record a limit hit for an account. Returns true when this is news (not already known).
-fn mark_limited(tool: &str, id: &str, hit: &LimitHit) -> bool {
+/// Record a limit hit for an account.
+fn mark_limited(tool: &str, id: &str, hit: &LimitHit) {
     let mut s = state().lock();
     let now = now_ms();
     s.limits.retain(|l| l.until > now);
     if let Some(l) = s.limits.iter_mut().find(|l| l.tool == tool && l.id == id) {
-        let later = hit.until > l.until;
-        if later {
+        if hit.until > l.until {
             l.until = hit.until;
             l.kind = hit.kind.clone();
         }
-        save(&s);
-        return false;
+    } else {
+        s.limits.push(Limit { tool: tool.into(), id: id.into(), until: hit.until, kind: hit.kind.clone(), hit_at: hit.ts });
     }
-    s.limits.push(Limit { tool: tool.into(), id: id.into(), until: hit.until, kind: hit.kind.clone(), hit_at: hit.ts });
     save(&s);
-    true
 }
 
 /// "4:50 PM" (today) or "Mon 4:50 PM" (another day), local time.
@@ -227,7 +277,10 @@ pub fn start(app: AppHandle) {
             changed(&app);
             let mut n: u64 = 0;
             loop {
-                tick(&app, n.is_multiple_of(6));
+                // first a look back over a whole week (limits hit while Hivetty was closed),
+                // then once a minute at what was just written
+                let scan = if n == 0 { Some(LOOK_BACK) } else { n.is_multiple_of(6).then_some(FRESH) };
+                tick(&app, scan);
                 n += 1;
                 std::thread::sleep(Duration::from_secs(10));
             }
@@ -235,7 +288,7 @@ pub fn start(app: AppHandle) {
         .ok();
 }
 
-fn tick(app: &AppHandle, scan_accounts: bool) {
+fn tick(app: &AppHandle, scan: Option<u64>) {
     let now = now_ms();
     // 1. limits that reset
     let expired = {
@@ -243,6 +296,7 @@ fn tick(app: &AppHandle, scan_accounts: bool) {
         let before = s.limits.len();
         s.limits.retain(|l| l.until > now);
         s.handled.retain(|_, ts| now.saturating_sub(*ts) < 2 * 86_400_000);
+        s.hits.retain(|h| now.saturating_sub(h.ts) < KEEP_HITS);
         let gone = before != s.limits.len();
         if gone {
             save(&s);
@@ -257,7 +311,6 @@ fn tick(app: &AppHandle, scan_accounts: bool) {
         return;
     }
     let dirs = crate::accounts::account_dirs(app);
-    let mut news = false;
     // 2. agent sessions in panes that just hit a limit
     let sessions: Vec<(PaneId, String, String)> = {
         let st = app.state::<AppState>();
@@ -270,16 +323,22 @@ fn tick(app: &AppHandle, scan_accounts: bool) {
         if hit.until <= now || now.saturating_sub(hit.ts) > FRESH {
             continue;
         }
-        {
+        let (tool, id) = (dirs[loc.account].0.clone(), dirs[loc.account].1.clone());
+        let claim = {
             let mut s = state().lock();
             if s.handled.get(&session).is_some_and(|t| *t >= hit.ts) {
                 continue;
             }
             s.handled.insert(session.clone(), hit.ts);
+            let claim = s.claim(&tool, &id, hit.ts);
             save(&s);
+            claim
+        };
+        match claim {
+            Claim::Copy => continue,
+            Claim::New => mark_limited(&tool, &id, &hit),
+            Claim::Known => {}
         }
-        let (tool, id) = (dirs[loc.account].0.clone(), dirs[loc.account].1.clone());
-        news |= mark_limited(&tool, &id, &hit);
         changed(app);
         let target = resolved_for_pane(app, pane, &tool);
         let from_name = crate::accounts::name_of(app, &tool, &id);
@@ -302,23 +361,46 @@ fn tick(app: &AppHandle, scan_accounts: bool) {
         };
         crate::app::deliver_notification(app, pane, Some(format!("{label}: switched to {to_name}")), body);
     }
-    // 3. limits hit outside Hivetty's panes (only what the usage index has already read)
-    if scan_accounts {
+    // 3. limits hit anywhere else: outside Hivetty's panes, or while it was closed
+    if let Some(back) = scan {
+        let mut found: Vec<(String, String, LimitHit)> = Vec::new();
         for (tool, id, _, dir) in &dirs {
-            if let Some(hit) = crate::usage::account_limit(tool, dir, now.saturating_sub(FRESH)).filter(|h| h.until > now) {
-                if mark_limited(tool, id, &hit) {
-                    news = true;
-                }
-            }
+            found.extend(crate::usage::account_limits(tool, dir, now.saturating_sub(back)).into_iter().filter(|h| h.until > now).map(|h| (tool.clone(), id.clone(), h)));
         }
-        if news {
+        // originals claim their hit before forks of them do
+        found.sort_by_key(|(_, _, h)| (h.forked, h.ts));
+        for (tool, id, hit) in found {
+            let was_limited = {
+                let mut s = state().lock();
+                if s.claim(&tool, &id, hit.ts) != Claim::New {
+                    continue;
+                }
+                is_limited(&s, &tool, &id, now)
+            };
+            mark_limited(&tool, &id, &hit);
             changed(app);
+            if !was_limited {
+                notify_rerouted(app, &tool, &id, &hit);
+            }
         }
     }
     // 4. moved sessions whose account is back
     if routing.move_back {
         move_back(app, now);
     }
+}
+
+/// Say that new sessions go to another account (nothing to say when none is free).
+fn notify_rerouted(app: &AppHandle, tool: &str, id: &str, hit: &LimitHit) {
+    let to = route(app, tool, id);
+    let Some(pane) = app.state::<AppState>().model.lock().focused_pane().filter(|_| to != id) else { return };
+    let (from, to) = (crate::accounts::name_of(app, tool, id), crate::accounts::name_of(app, tool, &to));
+    crate::app::deliver_notification(
+        app,
+        pane,
+        Some(format!("{}: switched to {to}", crate::accounts::label(tool))),
+        format!("{from} hit its {} limit. New sessions use {to} until {}.", kind_label(&hit.kind), fmt_time(hit.until)),
+    );
 }
 
 /// The account a pane's workspace resolves to for `tool` right now.
@@ -553,6 +635,33 @@ mod tests {
         assert_eq!(kind_label("five_hour"), "5-hour");
         assert_eq!(kind_label("weekly"), "weekly");
         assert_eq!(kind_label("something"), "usage");
+    }
+
+    #[test]
+    fn a_hit_belongs_to_one_account() {
+        let mut s = State::default();
+        assert_eq!(s.claim("claude", "default", 100), Claim::New);
+        assert_eq!(s.claim("claude", "default", 100), Claim::Known);
+        // the session was moved to "work" and forked there, limit message included
+        assert_eq!(s.claim("claude", "work", 100), Claim::Copy);
+        // "work" running out itself is another hit
+        assert_eq!(s.claim("claude", "work", 200), Claim::New);
+    }
+
+    #[test]
+    fn old_state_with_one_hit_on_two_accounts_is_repaired() {
+        let text = r#"{"limits":[
+            {"tool":"claude","id":"default","until":900,"kind":"seven_day","hit_at":100},
+            {"tool":"claude","id":"work","until":900,"kind":"seven_day","hit_at":100}
+        ],"moved":[],"handled":{}}"#;
+        let s = serde_json::from_str::<State>(text).unwrap().repaired();
+        assert!(is_limited(&s, "claude", "default", 500));
+        assert!(!is_limited(&s, "claude", "work", 500));
+        // two accounts that really both ran out stay limited, also after a reload
+        let text = text.replacen("\"hit_at\":100", "\"hit_at\":50", 1);
+        let s = serde_json::from_str::<State>(&text).unwrap().repaired();
+        let s = serde_json::from_str::<State>(&serde_json::to_string(&s).unwrap()).unwrap().repaired();
+        assert_eq!(s.limits.len(), 2);
     }
 
     #[test]
