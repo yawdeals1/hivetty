@@ -87,6 +87,7 @@ const PRICES: &[(&str, f64, f64, f64)] = &[
     ("fable-5", 10.0, 50.0, 1.0),
     ("mythos-5", 10.0, 50.0, 1.0),
     ("mythos", 10.0, 50.0, 1.0),
+    ("opus-5-6", 4.0, 20.0, 0.20),
     ("opus-5-5", 4.0, 20.0, 0.20),
     ("opus-5", 5.0, 25.0, 0.50),
     ("opus-4-8", 5.0, 25.0, 0.50),
@@ -95,6 +96,7 @@ const PRICES: &[(&str, f64, f64, f64)] = &[
     ("opus-4-5", 5.0, 25.0, 0.50),
     ("opus-4", 15.0, 75.0, 1.50),
     ("3-opus", 15.0, 75.0, 1.50),
+    ("sonnet-5-6", 2.0, 10.0, 0.10),
     ("sonnet-5-5", 2.0, 10.0, 0.10),
     ("sonnet-5", 2.0, 10.0, 0.20),
     ("sonnet-4", 3.0, 15.0, 0.30),
@@ -111,10 +113,24 @@ fn price(model: &str) -> Option<(f64, f64, f64)> {
     PRICES.iter().find(|(k, ..)| m.contains(k)).map(|(_, i, o, r)| (*i, *o, *r))
 }
 
-fn cost(model: &str, input: u64, output: u64, cw5: u64, cw1h: u64, cr: u64) -> Option<f64> {
+/// Models with a fast mode, which costs twice the standard price for every kind of token.
+const FAST: &[&str] = &["fable-5-2", "mythos-5-2", "opus-5"];
+
+/// Haiku 5.5 requests with a longer prompt than this (cached tokens included) cost 5x.
+const HAIKU_LONG_PROMPT: u64 = 100_000;
+
+fn cost(model: &str, fast: bool, input: u64, output: u64, cw5: u64, cw1h: u64, cr: u64) -> Option<f64> {
     let (i, o, r) = price(model)?;
+    let m = model.to_ascii_lowercase();
+    let mut factor = 1.0;
+    if fast && FAST.iter().any(|k| m.contains(k)) {
+        factor *= 2.0;
+    }
+    if m.contains("haiku-5-5") && input + cw5 + cw1h + cr > HAIKU_LONG_PROMPT {
+        factor *= 5.0;
+    }
     let mt = |n: u64| n as f64 / 1e6;
-    Some(mt(input) * i + mt(output) * o + mt(cw5) * i * 1.25 + mt(cw1h) * i * 2.0 + mt(cr) * r)
+    Some(factor * (mt(input) * i + mt(output) * o + mt(cw5) * i * 1.25 + mt(cw1h) * i * 2.0 + mt(cr) * r))
 }
 
 /// "2026-12-17T10:20:30.123Z" (or with an offset) -> unix millis.
@@ -266,7 +282,8 @@ impl FileIndex {
         let (input, output, cr) = (u(us, "input_tokens"), u(us, "output_tokens"), u(us, "cache_read_input_tokens"));
         let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_ts).unwrap_or(0);
         let id = msg.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("@{at}"));
-        let m = Msg { ts, at, input, output, cw5, cw1h, cr, cost: cost(model, input, output, cw5, cw1h, cr) };
+        let fast = us.get("speed").and_then(Value::as_str) == Some("fast");
+        let m = Msg { ts, at, input, output, cw5, cw1h, cr, cost: cost(model, fast, input, output, cw5, cw1h, cr) };
         self.msgs.insert(id, m);
     }
 
@@ -939,6 +956,8 @@ mod tests {
 
     #[test]
     fn prices_match_most_specific() {
+        assert_eq!(price("claude-opus-5-6"), Some((4.0, 20.0, 0.20)));
+        assert_eq!(price("claude-sonnet-5-6"), Some((2.0, 10.0, 0.10)));
         assert_eq!(price("claude-opus-5-5"), Some((4.0, 20.0, 0.20)));
         assert_eq!(price("claude-opus-5"), Some((5.0, 25.0, 0.50)));
         assert_eq!(price("claude-opus-4-1-20250805"), Some((15.0, 75.0, 1.50)));
@@ -946,7 +965,18 @@ mod tests {
         assert_eq!(price("claude-haiku-4-5"), Some((1.0, 5.0, 0.10)));
         assert_eq!(price("gpt-5"), None);
         // 1M input + 1M 5m-cache writes on Opus 5.5 = $4 + $5
-        assert!((cost("claude-opus-5-5", 1_000_000, 0, 1_000_000, 0, 0).unwrap() - 9.0).abs() < 1e-9);
+        assert!((cost("claude-opus-5-5", false, 1_000_000, 0, 1_000_000, 0, 0).unwrap() - 9.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn fast_mode_and_long_haiku_prompts_cost_more() {
+        let near = |a: Option<f64>, b: f64| assert!((a.unwrap() - b).abs() < 1e-9, "{a:?} != {b}");
+        // fast mode doubles everything, cache reads included; models without it are unaffected
+        near(cost("claude-opus-5-6", true, 1_000_000, 1_000_000, 0, 0, 1_000_000), 48.4);
+        near(cost("claude-sonnet-5-6", true, 1_000_000, 0, 0, 0, 0), 2.0);
+        // Haiku 5.5: the whole prompt counts towards the threshold, cache reads included
+        near(cost("claude-haiku-5-5", false, 0, 1_000_000, 0, 0, 100_000), 0.501);
+        near(cost("claude-haiku-5-5", false, 100_000, 1_000_000, 0, 0, 100_000), 2.555);
     }
 
     #[test]
