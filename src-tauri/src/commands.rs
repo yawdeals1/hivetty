@@ -601,7 +601,7 @@ pub fn ui_ready(app: AppHandle, script_ms: Option<f64>, frame_ms: Option<f64>, b
 /// Diagnostics from the UI (only sent when HIVETTY_DEBUG_PERF is set).
 #[tauri::command]
 pub fn debug_log(msg: String) {
-    eprintln!("[ui] {msg}");
+    hivetty_core::logln!("[ui] {msg}");
 }
 
 // ---- files, media, folders ----
@@ -738,10 +738,51 @@ pub fn workspace_set_account(app: AppHandle, workspace: WorkspaceId, tool: Strin
 
 // ---- agents: status board, approvals, broadcast, usage ----
 
-/// Answer a coding agent's permission prompt: `choice` = allow | always | deny.
+/// Answer one permission prompt (`prompt` = its id): `choice` = allow | always | deny.
 #[tauri::command(async)]
-pub fn agent_answer(app: AppHandle, pane: PaneId, choice: String) -> R<()> {
-    crate::agents::answer(&app, pane, &choice).map_err(e)
+pub fn agent_answer(app: AppHandle, pane: PaneId, prompt: String, choice: String) -> R<()> {
+    crate::agents::answer(&app, pane, &prompt, &choice).map_err(e)
+}
+
+/// A pending permission request with its full text.
+#[tauri::command(async)]
+pub fn agent_request(app: AppHandle, id: String) -> Option<hivetty_core::approval::ToolRequest> {
+    crate::agents::request_detail(&app, &id)
+}
+
+/// Things programs asked to do over the pipe that need a click.
+#[tauri::command(async)]
+pub fn access_prompts(app: AppHandle) -> Vec<crate::access::Prompt> {
+    crate::access::list(&app)
+}
+
+/// `choice` = once | remember | deny.
+#[tauri::command(async)]
+pub fn access_answer(app: AppHandle, id: String, choice: String) {
+    crate::access::answer(&app, &id, &choice);
+}
+
+/// Version, system and log details for a bug report, with secrets masked.
+#[tauri::command(async)]
+pub fn diagnostics(app: AppHandle) -> String {
+    crate::diag::report(&app)
+}
+
+/// Put the report on the clipboard.
+#[tauri::command(async)]
+pub fn diagnostics_copy(app: AppHandle) -> R<()> {
+    arboard::Clipboard::new().and_then(|mut c| c.set_text(crate::diag::report(&app))).map_err(e)
+}
+
+#[tauri::command(async)]
+pub fn logs_open(app: AppHandle) -> R<()> {
+    crate::files::open_default(&app, &crate::diag::log_dir().display().to_string()).map_err(e)
+}
+
+/// An error in the UI (uncaught exception, rejected promise).
+#[tauri::command]
+pub fn ui_error(msg: String) {
+    hivetty_core::logln!("[ui] {}", hivetty_core::hooks::truncate(&msg, 4000));
 }
 
 /// Paste text into a pane (bracketed when it has several lines), then press Enter if `submit`.

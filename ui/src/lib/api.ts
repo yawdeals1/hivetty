@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { CapturedTemplate, Loc, OnboardingStatus, RepoDiff, RoutingStatus, UsageHistory, UsageSummary, WorkspaceTemplate, WorktreeState, WorktreeSuggestion } from "../types";
-import type { Account, AccountStatus, AgentImage, AccountTool, BrowserProfile, FsEntry, FsStat, ConfigState, CustomCommand, Dir, FindMessage, FindOpts, Prompt, HostStatus, Id, ImportReport, Info, Model, Theme, UpdateStatus } from "../types";
+import type { AccessRequest, Account, AccountStatus, AgentImage, AccountTool, BrowserProfile, FsEntry, FsStat, ConfigState, CustomCommand, Dir, FindMessage, FindOpts, Prompt, HostStatus, Id, ImportReport, Info, Model, Theme, ToolRequest, UpdateStatus } from "../types";
 
 export const api = {
   getState: () => invoke<Model>("get_state"),
@@ -113,7 +113,14 @@ export const api = {
   accountSignIn: (tool: AccountTool, id: string) => invoke("account_sign_in", { tool, id }),
   /** id: account id, "default" (the tool's own login), or null to follow the settings default */
   workspaceSetAccount: (workspace: Id, tool: AccountTool, id: string | null) => invoke("workspace_set_account", { workspace, tool, id }),
-  agentAnswer: (pane: Id, choice: "allow" | "always" | "deny") => invoke("agent_answer", { pane, choice }),
+  /** prompt: which one; rejects if it is no longer waiting */
+  agentAnswer: (pane: Id, prompt: Id, choice: "allow" | "always" | "deny") => invoke("agent_answer", { pane, prompt, choice }),
+  agentRequest: (id: Id) => invoke<ToolRequest | null>("agent_request", { id }),
+  accessPrompts: () => invoke<AccessRequest[]>("access_prompts"),
+  accessAnswer: (id: Id, choice: "once" | "remember" | "deny") => invoke("access_answer", { id, choice }),
+  diagnosticsCopy: () => invoke("diagnostics_copy"),
+  logsOpen: () => invoke("logs_open"),
+  uiError: (msg: string) => invoke("ui_error", { msg }),
   ptyPaste: (pane: Id, text: string, submit: boolean) => invoke("pty_paste", { pane, text, submit }),
   ptyBroadcast: (panes: Id[], text: string, submit: boolean) => invoke<number>("pty_broadcast", { panes, text, submit }),
   usageSummary: () => invoke<UsageSummary>("usage_summary"),

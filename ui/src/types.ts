@@ -22,6 +22,31 @@ export interface AgentStatus {
   /** unix ms when this state began */
   since: number;
   message?: string;
+  /** While waiting: id of the prompt, when buttons can answer it with keystrokes. */
+  prompt?: string;
+}
+
+/** A permission an agent asks for through its hook; answering names this id. */
+export interface ToolRequest {
+  id: Id;
+  tool: string;
+  target?: string;
+  kind: "command" | "diff" | "text";
+  text: string;
+  truncated?: boolean;
+  note?: string;
+  fields?: [string, string][];
+  /** what "Always" grants, in words; absent when not offered */
+  always?: string;
+}
+
+/** Something a program asked for over the pipe that needs a click. */
+export interface AccessRequest {
+  id: Id;
+  who: string;
+  action: string;
+  detail: string | null;
+  remember: string | null;
 }
 
 export interface WorktreeInfo {
@@ -173,6 +198,8 @@ export interface Pane {
   /** Restored with a recorded agent session that can be resumed. */
   resumable?: boolean;
   status?: AgentStatus;
+  /** permissions being asked for right now, oldest first */
+  requests?: ToolRequest[];
 }
 
 export interface PrInfo {

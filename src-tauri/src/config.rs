@@ -116,7 +116,7 @@ pub fn initial() -> Loaded {
     ensure_files();
     let l = read();
     if let Some(e) = &l.error {
-        eprintln!("hivetty: config error, using defaults: {e}");
+        hivetty_core::logln!("hivetty: config error, using defaults: {e}");
     }
     l
 }

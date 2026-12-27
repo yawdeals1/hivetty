@@ -69,6 +69,33 @@ pub fn redact(text: &str) -> String {
     t.into_owned()
 }
 
+/// Byte ranges of the secret-looking values in `text`, sorted and merged. For live terminal output,
+/// so a value counts while it is still being typed: a known token prefix from its first characters
+/// on, and an assigned string before its closing quote.
+pub fn spans(text: &str) -> Vec<std::ops::Range<usize>> {
+    static PARTIAL: OnceLock<Regex> = OnceLock::new();
+    let partial = PARTIAL.get_or_init(|| Regex::new(r"\b(?:gh[pousr]_|github_pat_|sk-ant-|sk-proj-|xox[abprs]-|glpat-|AKIA|AIza)[A-Za-z0-9_-]+").unwrap());
+    static OPEN: OnceLock<Regex> = OnceLock::new();
+    let open = OPEN.get_or_init(|| Regex::new(r#"(?i)\b[A-Z0-9_.-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|CREDENTIALS?|SESSION[_-]?KEY|CONNECTION[_-]?STRING)[A-Z0-9_]*"?[ \t]*[=:][ \t]*("[^"\r\n]*|'[^'\r\n]*)$"#).unwrap());
+    let r = rules();
+    let mut v: Vec<std::ops::Range<usize>> = Vec::new();
+    v.extend(r.pem.find_iter(text).map(|m| m.range()));
+    v.extend(r.url_cred.captures_iter(text).filter_map(|c| c.get(2)).map(|m| m.range()));
+    v.extend(r.assign.captures_iter(text).filter_map(|c| c.get(3)).filter(|m| !matches!(m.as_str(), "\"\"" | "''")).map(|m| m.range()));
+    v.extend(r.tokens.find_iter(text).map(|m| m.range()));
+    v.extend(partial.find_iter(text).map(|m| m.range()));
+    v.extend(open.captures(text).and_then(|c| c.get(1)).map(|m| m.range()));
+    v.sort_by_key(|s| (s.start, s.end));
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    for s in v {
+        match out.last_mut() {
+            Some(l) if s.start <= l.end => l.end = l.end.max(s.end),
+            _ => out.push(s),
+        }
+    }
+    out
+}
+
 /// True for environment variable names that look like they hold secrets.
 pub fn is_secret_name(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
@@ -110,6 +137,18 @@ mod tests {
         for s in ["Author: Jane <j@x.dev>", "cargo test -p hivetty-core", "PATH=C:\\bin", "https://example.com/a:b", "skip-this"] {
             assert_eq!(redact(s), s);
         }
+    }
+
+    #[test]
+    fn spans_cover_values_only() {
+        let find = |t: &str| spans(t).into_iter().map(|r| t[r].to_string()).collect::<Vec<_>>();
+        assert_eq!(find("export X_TOKEN=abc123 ok"), ["abc123"]);
+        assert_eq!(find("https://me:pw@host/x"), ["pw"]);
+        assert_eq!(find("é ghp_ab"), ["ghp_ab"]); // still being typed
+        assert_eq!(find("$env:API_KEY='hun ter"), ["'hun ter"]);
+        assert_eq!(find("API_KEY='a' \"b"), ["'a'"]);
+        assert_eq!(find("TOKEN=ghp_abcdef and sk-ant-x1"), ["ghp_abcdef", "sk-ant-x1"]);
+        assert!(find("cargo test -p hivetty-core TOKEN=\"\"").is_empty());
     }
 
     #[test]

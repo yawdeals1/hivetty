@@ -2,7 +2,8 @@
 //! asciinema and its web player read. Recording happens where output arrives (the pane's
 //! [`crate::pty::Sink`]), so it works for hidden panes and from the CLI (`hivetty record`).
 //!
-//! Only output and resizes are recorded, never keyboard input (it could hold passwords).
+//! Only output and resizes are recorded, never keyboard input (it could hold passwords), and
+//! secret-looking values in the output are masked before they are written ([`crate::castredact`]).
 
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ pub struct Recorder {
     /// Trailing bytes of an incomplete UTF-8 sequence, kept for the next chunk.
     carry: Vec<u8>,
     last_flush: Instant,
+    redactor: crate::castredact::Redactor,
 }
 
 /// JSON string literal for `s`.
@@ -38,19 +40,24 @@ impl Recorder {
             "env": { "TERM": "xterm-256color" },
         });
         if let Some(t) = title {
-            header["title"] = t.into();
+            header["title"] = hivetty_core::redact::redact(t).into();
         }
         writeln!(out, "{header}")?;
-        Ok(Recorder { out, path: path.to_path_buf(), start: Instant::now(), carry: Vec::new(), last_flush: Instant::now() })
+        Ok(Recorder { out, path: path.to_path_buf(), start: Instant::now(), carry: Vec::new(), last_flush: Instant::now(), redactor: crate::castredact::Redactor::new(cols, rows) })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    fn event(&mut self, code: &str, data: &str) {
-        let t = self.start.elapsed().as_secs_f64();
-        let _ = writeln!(self.out, "[{t:.6}, \"{code}\", {}]", json_str(data));
+    fn now(&self) -> f64 {
+        self.start.elapsed().as_secs_f64()
+    }
+
+    fn write(&mut self, events: Vec<crate::castredact::Event>) {
+        for e in events {
+            let _ = writeln!(self.out, "[{:.6}, \"{}\", {}]", e.t, e.code, json_str(&e.data));
+        }
         // flush now and then so a crash loses little and the file can be watched live
         if self.last_flush.elapsed().as_millis() > 500 {
             let _ = self.out.flush();
@@ -65,22 +72,33 @@ impl Recorder {
         self.carry = bytes.split_off(valid);
         if !bytes.is_empty() {
             let text = String::from_utf8_lossy(&bytes).into_owned();
-            self.event("o", &text);
+            let e = self.redactor.output(self.now(), &text);
+            self.write(e);
         }
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        self.event("r", &format!("{cols}x{rows}"));
+        let e = self.redactor.resize(self.now(), cols, rows);
+        self.write(e);
     }
 
     /// Finish the file. Returns its path.
-    pub fn finish(mut self) -> PathBuf {
+    pub fn finish(self) -> PathBuf {
+        self.path.clone()
+    }
+}
+
+/// Also when a pane closes or the app exits mid-recording: write what is still held back.
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        let mut e = Vec::new();
         if !self.carry.is_empty() {
             let rest = std::mem::take(&mut self.carry);
-            self.event("o", &String::from_utf8_lossy(&rest));
+            e = self.redactor.output(self.now(), &String::from_utf8_lossy(&rest));
         }
+        e.extend(self.redactor.finish());
+        self.write(e);
         let _ = self.out.flush();
-        self.path
     }
 }
 
@@ -162,6 +180,8 @@ mod tests {
         let path = dir.join("t.cast");
         let mut r = Recorder::start(&path, 80, 24, Some("demo")).unwrap();
         let bee = "🐝".as_bytes();
+        r.output(b"\x1b]0;x\x07");
+        r.output(b"MY_SECRET=topsecret\r\n");
         r.output(b"hello ");
         r.output(&bee[..2]);
         r.output(&bee[2..]);
@@ -179,7 +199,7 @@ mod tests {
             .filter(|v| v[1] == "o")
             .map(|v| v[2].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(out, "hello 🐝");
+        assert_eq!(out, "\x1b]0;x\x07MY_SECRET=*********\r\nhello 🐝");
         assert!(text.contains("\"r\", \"100x30\""));
         let _ = std::fs::remove_dir_all(&dir);
     }

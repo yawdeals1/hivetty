@@ -17,7 +17,7 @@ pub fn start(app: AppHandle) {
         let mut server = match ServerOptions::new().first_pipe_instance(true).reject_remote_clients(true).create(&name) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("hivetty: pipe {name} unavailable ({e}); is another instance running?");
+                hivetty_core::logln!("hivetty: pipe {name} unavailable ({e}); is another instance running?");
                 return;
             }
         };
@@ -29,7 +29,7 @@ pub fn start(app: AppHandle) {
             server = match ServerOptions::new().reject_remote_clients(true).create(&name) {
                 Ok(s) => s,
                 Err(e) => {
-                    eprintln!("hivetty: pipe re-create failed: {e}");
+                    hivetty_core::logln!("hivetty: pipe re-create failed: {e}");
                     return;
                 }
             };
@@ -39,22 +39,136 @@ pub fn start(app: AppHandle) {
     });
 }
 
+/// Process on the other end of the pipe.
+fn client_pid(conn: &NamedPipeServer) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    let mut pid = 0;
+    // SAFETY: the handle is a live pipe for the duration of the call.
+    let ok = unsafe { windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId(conn.as_raw_handle() as _, &mut pid) };
+    (ok != 0).then_some(pid)
+}
+
+/// Requests from one connection. While one waits for a click, noticing that the caller has gone
+/// means reading ahead; lines read that way are kept.
+struct Incoming {
+    lines: tokio::io::Lines<BufReader<tokio::io::ReadHalf<NamedPipeServer>>>,
+    early: std::collections::VecDeque<String>,
+}
+
+impl Incoming {
+    async fn next(&mut self) -> Option<String> {
+        match self.early.pop_front() {
+            Some(l) => Some(l),
+            None => self.lines.next_line().await.ok().flatten(),
+        }
+    }
+
+    /// Wait for a click. None: the caller disconnected (or the prompt was dropped).
+    async fn click<T>(&mut self, mut rx: tokio::sync::oneshot::Receiver<T>) -> Option<T> {
+        loop {
+            tokio::select! {
+                v = &mut rx => return v.ok(),
+                l = self.lines.next_line() => match l {
+                    Ok(Some(l)) if self.early.len() < 64 => self.early.push_back(l),
+                    _ => return None,
+                },
+            }
+        }
+    }
+}
+
+/// Check the caller's rights, ask the user where needed, then run the call. None: the caller left.
+async fn handle(app: &AppHandle, inc: &mut Incoming, pid: Option<u32>, req: Request) -> Option<RpcResult> {
+    use crate::access;
+    let Request { method, mut params, token, .. } = req;
+    let caller = access::identify(app, pid, token.as_deref());
+    let mut done: Vec<String> = Vec::new();
+    loop {
+        let ask = match access::check(app, caller, &method, &mut params, &done) {
+            Ok(None) => break,
+            Ok(Some(a)) => a,
+            Err(e) => return Some(Err(e)),
+        };
+        let key = ask.key.clone();
+        let (id, rx) = match access::open(app, caller, ask) {
+            Ok(x) => x,
+            Err(e) => return Some(Err(e)),
+        };
+        match tokio::time::timeout(access::WAIT, inc.click(rx)).await {
+            Ok(Some(true)) => done.push(key),
+            Ok(Some(false)) => return Some(Err((codes::DENIED, "declined in the Hivetty window".into()))),
+            Ok(None) => {
+                access::cancel(app, &id);
+                return None;
+            }
+            Err(_) => {
+                access::cancel(app, &id);
+                return Some(Err((codes::DENIED, "this needs a click in the Hivetty window, and nobody answered".into())));
+            }
+        }
+    }
+    if method == "agent.permission" {
+        return permission(app, inc, params).await;
+    }
+    let app2 = app.clone();
+    // Model ops are quick and sync; run them off the async reactor anyway.
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        let r = dispatch(&app2, &method, params);
+        if let (Ok(v), true) = (&r, access::is_creation(&method)) {
+            access::created(&app2, caller, v);
+        }
+        r
+    });
+    Some(r.await.unwrap_or_else(|e| Err(internal(e))))
+}
+
+/// Claude Code's PermissionRequest hook: hold the call until the user decides here, answers in
+/// the terminal, or the hook ends. `decision: null` leaves it to the terminal.
+async fn permission(app: &AppHandle, inc: &mut Incoming, params: Value) -> Option<RpcResult> {
+    #[derive(Deserialize)]
+    struct P {
+        pane: PaneId,
+        agent: String,
+        payload: Value,
+    }
+    let a: P = match p(params) {
+        Ok(a) => a,
+        Err(e) => return Some(Err(e)),
+    };
+    let none = || Some(Ok(json!({ "decision": null })));
+    let tool = a.payload["tool_name"].as_str().unwrap_or("");
+    if hivetty_core::approval::needs_terminal(tool) {
+        let body = if tool == "ExitPlanMode" { "Has a plan for you to review" } else { "Has a question for you" };
+        if crate::agents::set_status(app, a.pane, &a.agent, hivetty_core::model::AgentState::Waiting, Some(body.into())) {
+            app::deliver_notification(app, a.pane, Some("Claude Code".into()), body.into());
+        }
+        return none();
+    }
+    let Some((id, rx)) = crate::agents::open_request(app, a.pane, &a.agent, a.payload) else { return none() };
+    match inc.click(rx).await {
+        Some(d) => Some(Ok(json!({ "decision": d }))),
+        None => {
+            crate::agents::close_request(app, &id, None, hivetty_core::model::AgentState::Working);
+            None
+        }
+    }
+}
+
 async fn serve(app: AppHandle, conn: NamedPipeServer) {
+    let pid = client_pid(&conn);
     let (r, mut w) = tokio::io::split(conn);
-    let mut lines = BufReader::new(r).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
+    let mut inc = Incoming { lines: BufReader::new(r).lines(), early: Default::default() };
+    while let Some(line) = inc.next().await {
         if line.trim().is_empty() {
             continue;
         }
         let resp = match serde_json::from_str::<Request>(&line) {
             Ok(req) => {
                 let id = req.id;
-                // Model ops are quick and sync; run them off the async reactor anyway.
-                let app2 = app.clone();
-                match tauri::async_runtime::spawn_blocking(move || dispatch(&app2, &req.method, req.params)).await {
-                    Ok(Ok(v)) => Response::ok(id, v),
-                    Ok(Err((code, msg))) => Response::err(id, code, msg),
-                    Err(e) => Response::err(id, codes::INTERNAL, e.to_string()),
+                match handle(&app, &mut inc, pid, req).await {
+                    Some(Ok(v)) => Response::ok(id, v),
+                    Some(Err((code, msg))) => Response::err(id, code, msg),
+                    None => break,
                 }
             }
             Err(e) => Response::err(0, codes::PARSE, e.to_string()),
@@ -90,7 +204,7 @@ struct Target {
 }
 
 /// Resolve a workspace reference: uuid, 1-based index, or name.
-fn resolve_ws(st: &AppState, r: Option<&str>) -> Result<Uuid, (i64, String)> {
+pub fn resolve_ws(st: &AppState, r: Option<&str>) -> Result<Uuid, (i64, String)> {
     let m = st.model.lock();
     let Some(r) = r else { return m.active_workspace.ok_or((codes::NOT_FOUND, "no workspace".into())) };
     if let Ok(id) = Uuid::parse_str(r) {
@@ -197,21 +311,9 @@ pub fn dispatch(app: &AppHandle, method: &str, params: Value) -> RpcResult {
             let a: P = p(params)?;
             let pane = resolve_pane(&st, a.pane)?;
             let state = crate::agents::parse_state(&a.state).ok_or((codes::INVALID_PARAMS, format!("unknown state {}", a.state)))?;
-            crate::agents::set_status(app, pane, &a.agent, state, a.message);
-            Ok(json!({ "ok": true }))
-        }
-
-        // Answer an agent's permission prompt: choice = allow | always | deny.
-        "agent.answer" => {
-            #[derive(Deserialize)]
-            struct P {
-                pane: Option<PaneId>,
-                choice: String,
-            }
-            let a: P = p(params)?;
-            let pane = resolve_pane(&st, a.pane)?;
-            crate::agents::answer(app, pane, &a.choice).map_err(bad)?;
-            Ok(json!({ "ok": true }))
+            let new = crate::agents::set_status(app, pane, &a.agent, state, a.message);
+            // repeat: already on show, so the hook needn't notify again
+            Ok(json!({ "ok": true, "repeat": !new }))
         }
 
         // Type the same text into several panes (Enter after it unless submit = false).
@@ -780,10 +882,24 @@ pub fn dispatch(app: &AppHandle, method: &str, params: Value) -> RpcResult {
             tauri::async_runtime::spawn(async move {
                 let ch = tauri::ipc::Channel::new(|_| Ok(()));
                 if let Err(e) = crate::updater::install(&app, ch).await {
-                    eprintln!("hivetty: update failed: {e}");
+                    hivetty_core::logln!("hivetty: update failed: {e}");
                 }
             });
             Ok(json!({ "started": true }))
+        }
+
+        "host.stop" => {
+            if let Some(h) = st.ptys.existing_host() {
+                h.call("shutdown", json!({})).map_err(internal)?;
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "host.kill" => {
+            let a: Target = p(params)?;
+            let pane = a.pane.ok_or_else(|| bad("pane required"))?;
+            let h = st.ptys.existing_host().ok_or((codes::NOT_FOUND, "session host isn't running".to_string()))?;
+            h.call("kill", json!({ "pane": pane })).map_err(internal)?;
+            Ok(json!({ "ok": true }))
         }
 
         "session.save" => Ok(json!({ "path": crate::session::save(app).map_err(internal)?.display().to_string() })),

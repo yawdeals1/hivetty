@@ -126,7 +126,7 @@ fn cookie_key(user_data: &Path) -> Option<Vec<u8>> {
 
 /// DPAPI `CryptUnprotectData` for the current user. Returns None on failure (e.g. another user's
 /// blob), never panics.
-fn dpapi_unprotect(blob: &[u8]) -> Option<Vec<u8>> {
+pub fn dpapi_unprotect(blob: &[u8]) -> Option<Vec<u8>> {
     use windows_sys::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
     use windows_sys::Win32::Foundation::LocalFree;
     unsafe {
@@ -139,6 +139,23 @@ fn dpapi_unprotect(blob: &[u8]) -> Option<Vec<u8>> {
         let data = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
         LocalFree(out.pbData as *mut _);
         Some(data)
+    }
+}
+
+/// DPAPI `CryptProtectData`: only this Windows user can read the result back.
+pub fn dpapi_protect(data: &[u8]) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
+    unsafe {
+        let in_blob = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+        let ok = CryptProtectData(&in_blob, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), 0, &mut out);
+        if ok == 0 || out.pbData.is_null() {
+            return None;
+        }
+        let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        LocalFree(out.pbData as *mut _);
+        Some(v)
     }
 }
 

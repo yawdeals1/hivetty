@@ -21,11 +21,14 @@ pub struct Request {
     pub method: String,
     #[serde(default)]
     pub params: Value,
+    /// Which pane is asking (see [`crate::auth`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
 }
 
 impl Request {
     pub fn new(id: u64, method: impl Into<String>, params: Value) -> Self {
-        Self { jsonrpc: "2.0".into(), id, method: method.into(), params }
+        Self { jsonrpc: "2.0".into(), id, method: method.into(), params, token: None }
     }
 }
 
@@ -60,6 +63,8 @@ pub mod codes {
     pub const INVALID_PARAMS: i64 = -32602;
     pub const INTERNAL: i64 = -32603;
     pub const NOT_FOUND: i64 = 404;
+    /// The caller may not do this, or the user declined it.
+    pub const DENIED: i64 = 403;
 }
 
 #[cfg(test)]

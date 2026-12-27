@@ -137,6 +137,10 @@ impl HostClient {
         if hello["proto"].as_u64() != Some(PROTO) {
             bail!("session host speaks protocol {}, expected {PROTO}", hello["proto"]);
         }
+        // Hosts from before 0.10 don't ask.
+        if hello["auth"] == true {
+            client.call("auth", json!({ "token": hivetty_core::auth::host_token(crate::keys::key()) })).context("session host sign-in")?;
+        }
         Ok(client)
     }
 
@@ -269,6 +273,7 @@ fn start_detached(exe: &std::path::Path) -> Result<()> {
         if let Some(dir) = exe.parent() {
             c.current_dir(dir);
         }
+        c.env(hivetty_core::auth::ENV_HOST_TOKEN, hivetty_core::auth::host_token(crate::keys::key()));
         c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags);
         c
     };

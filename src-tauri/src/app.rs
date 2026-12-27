@@ -35,6 +35,10 @@ pub struct AppState {
     pub tmux_waits: crate::tmux::WaitChannels,
     /// Login shell per WSL distro (decides whether bash integration can be injected).
     pub wsl_shells: Mutex<std::collections::HashMap<String, String>>,
+    /// Permission requests waiting for a click.
+    pub approvals: crate::agents::Approvals,
+    /// Who may do what over the pipe.
+    pub access: crate::access::Access,
     pub focused: AtomicBool,
     pub last_unread: AtomicUsize,
 }
@@ -69,6 +73,8 @@ impl AppState {
             nums: Default::default(),
             tmux_waits: Default::default(),
             wsl_shells: Default::default(),
+            approvals: Default::default(),
+            access: Default::default(),
             focused: AtomicBool::new(true),
             last_unread: AtomicUsize::new(0),
         }
@@ -190,7 +196,11 @@ pub fn deliver_notification(app: &AppHandle, pane: PaneId, title: Option<String>
         let n = m.notify(pane, title, body, now, focused)?;
         let (ws_name, muted) = m.ws_index(n.workspace).map(|i| (m.workspaces[i].name.clone(), m.workspaces[i].muted)).unwrap_or_default();
         let status = m.panes.get(&pane).and_then(|p| p.status.as_ref());
-        let approve = status.is_some_and(|s| s.state == hivetty_core::model::AgentState::Waiting);
+        // Buttons only when the toast shows everything there is to approve.
+        let approve = match m.panes.get(&pane).and_then(|p| p.requests.last()) {
+            Some(r) => hivetty_core::approval::summary(r).1.then(|| r.id.clone()),
+            None => status.filter(|_| !n.body.ends_with('…')).and_then(|s| s.prompt.clone()),
+        };
         (n, ws_name, approve, notify_event(status, now), muted)
     };
     let _ = app.emit("notification", &n);
@@ -290,6 +300,7 @@ pub fn start_pane(app: &AppHandle, pane: PaneId) -> anyhow::Result<()> {
     let mut env = vec![
         (protocol::ENV_PIPE.to_string(), st.pipe_name.clone()),
         (protocol::ENV_PANE.to_string(), pane.to_string()),
+        (hivetty_core::auth::ENV_TOKEN.to_string(), hivetty_core::auth::pane_token(crate::keys::key(), pane)),
     ];
     if let Some(ws) = ws {
         env.push((protocol::ENV_WORKSPACE.to_string(), ws.to_string()));
@@ -336,7 +347,7 @@ pub fn start_pane(app: &AppHandle, pane: PaneId) -> anyhow::Result<()> {
         match st.ptys.spawn_hosted(pane, spec.clone(), meta, events.clone()) {
             Ok(()) => {}
             Err(e) => {
-                eprintln!("hivetty: session host unavailable ({e:#}); starting the shell locally");
+                hivetty_core::logln!("hivetty: session host unavailable ({e:#}); starting the shell locally");
                 st.ptys.spawn(pane, spec, events)?;
             }
         }
@@ -432,7 +443,7 @@ fn reattach_pane(app: &AppHandle, host: &Arc<crate::host::HostClient>, pane: Pan
             true
         }
         Err(e) => {
-            eprintln!("hivetty: couldn't reattach {pane}: {e:#}");
+            hivetty_core::logln!("hivetty: couldn't reattach {pane}: {e:#}");
             false
         }
     }
@@ -464,7 +475,7 @@ pub fn restore_session(app: &AppHandle) -> bool {
                 continue;
             }
             if let Err(e) = start_pane(app, p) {
-                eprintln!("hivetty: couldn't restore pane {p}: {e:#}");
+                hivetty_core::logln!("hivetty: couldn't restore pane {p}: {e:#}");
             }
             let resumable = st.model.lock().panes.get(&p).is_some_and(|p| p.resumable);
             if resumable && sc.resume_agents {

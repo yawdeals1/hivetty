@@ -251,11 +251,11 @@ export function buildActions(): Action[] {
     },
     {
       id: "agents.allow",
-      title: "Approve Agent Permission Prompt",
-      detail: "the session that's waiting, without switching to it",
+      title: "Review Agent Permission Prompt",
+      detail: "see what the waiting session asks for, and allow or deny it",
+      // Shows the command first: approving one you can't see is how the wrong one gets approved.
       run: () => {
-        const p = waitingPane();
-        if (p) return api.agentAnswer(p, "allow");
+        if (waitingPane()) st().set({ overlay: "board" });
       },
     },
     {
@@ -263,7 +263,9 @@ export function buildActions(): Action[] {
       title: "Decline Agent Permission Prompt",
       run: () => {
         const p = waitingPane();
-        if (p) return api.agentAnswer(p, "deny");
+        const pane = p ? st().model.panes[p] : undefined;
+        const prompt = pane?.requests?.[0]?.id ?? pane?.status?.prompt;
+        if (p && prompt) return api.agentAnswer(p, prompt, "deny");
       },
     },
     { id: "prompts.open", title: "Insert Prompt…", detail: "saved prompts and task templates", run: () => st().set({ overlay: "prompts" }) },

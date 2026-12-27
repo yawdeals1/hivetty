@@ -194,7 +194,7 @@ pub fn match_look(tool: &str, dir: &Path) {
     cur.insert("theme".into(), Value::String(want));
     if let Ok(text) = serde_json::to_string_pretty(&Value::Object(cur)) {
         if let Err(e) = crate::config::write_atomic(&path, text.as_bytes()) {
-            eprintln!("updating {}: {e}", path.display());
+            hivetty_core::logln!("updating {}: {e}", path.display());
         }
     }
 }
@@ -316,7 +316,7 @@ pub fn install_hooks(app: &AppHandle, tool: &str, dir: &Path) {
         .creation_flags(CREATE_NO_WINDOW)
         .output();
     if let Some(o) = out.ok().filter(|o| !o.status.success()) {
-        eprintln!("hooks setup for {}: {}", dir.display(), String::from_utf8_lossy(&o.stderr).trim());
+        hivetty_core::logln!("hooks setup for {}: {}", dir.display(), String::from_utf8_lossy(&o.stderr).trim());
     }
 }
 
@@ -378,7 +378,7 @@ pub fn add(app: &AppHandle, tool: &str, name: &str, dir: Option<String>, copy_se
             let (src, dst) = (from.join(item), folder.join(item));
             if src.exists() && !dst.exists() {
                 if let Err(e) = copy_tree(&src, &dst) {
-                    eprintln!("copying {}: {e}", src.display());
+                    hivetty_core::logln!("copying {}: {e}", src.display());
                 }
             }
         }

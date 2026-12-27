@@ -955,7 +955,24 @@ function UpdatesSection({ c, save }: { c: Config; save: Save }) {
         <div className="set-hint">Installing closes Hivetty; your layout is restored, but running shells end. Turn on "Keep shells running after closing" (Session) to keep them.</div>
       )}
       {err && <div className="set-problems"><div className="err">{err}</div></div>}
+      <Diagnostics />
     </section>
+  );
+}
+
+function Diagnostics() {
+  const [msg, setMsg] = useState("");
+  const run = (p: Promise<unknown>, ok: string) => p.then(() => setMsg(ok)).catch((e) => setMsg(String(e)));
+  return (
+    <>
+      <h3>Report a problem</h3>
+      <div className="set-hint">Copies versions, settings that matter for bugs, the latest crash and the end of the log. Terminal contents aren't included, and secret-looking values are masked. Read it before you share it.</div>
+      <div className="set-actions">
+        <button onClick={() => run(api.diagnosticsCopy(), "Copied")}>Copy diagnostics</button>
+        <button onClick={() => run(api.logsOpen(), "")}>Open log folder</button>
+        <span className="set-hint" role="status" aria-live="polite">{msg}</span>
+      </div>
+    </>
   );
 }
 

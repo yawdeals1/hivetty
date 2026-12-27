@@ -1,17 +1,21 @@
+mod access;
 mod accounts;
 mod agents;
 mod agent_images;
 mod app;
 mod browser;
 mod bundled;
+mod castredact;
 mod chromium;
 mod clipboard;
 mod commands;
 mod config;
+mod diag;
 mod files;
 mod find;
 mod host;
 mod jobs;
+mod keys;
 mod metadata;
 mod notify_os;
 mod agent_hooks;
@@ -38,6 +42,7 @@ use app::AppState;
 use tauri::Manager;
 
 pub fn run() {
+    diag::init();
     perf::mark("process start → run()");
     let state = AppState::new();
     bundled::init_conpty(state.config.lock().config.terminal.bundled_conpty);
@@ -67,7 +72,7 @@ pub fn run() {
             metadata::start(handle.clone());
             config::watch(handle.clone());
             if let Some(w) = hotkey::apply(&handle) {
-                eprintln!("hivetty: {w}");
+                hivetty_core::logln!("hivetty: {w}");
                 handle.state::<AppState>().config.lock().warnings.push(w);
             }
             updater::start(handle.clone());
@@ -90,7 +95,7 @@ pub fn run() {
                     perf::mark("session restored");
                     if h.state::<AppState>().model.lock().workspaces.is_empty() {
                         if let Err(err) = app::act_new_workspace(&h, None, None, None, None) {
-                            eprintln!("failed to start initial workspace: {err:#}");
+                            hivetty_core::logln!("failed to start initial workspace: {err:#}");
                         }
                     }
                     // only after restore, so an early autosave can't overwrite the saved session
@@ -122,7 +127,7 @@ pub fn run() {
                     let app = window.app_handle();
                     if app.state::<AppState>().config.lock().config.session.restore {
                         if let Err(e) = session::save(app) {
-                            eprintln!("hivetty: saving session failed: {e:#}");
+                            hivetty_core::logln!("hivetty: saving session failed: {e:#}");
                         }
                     }
                     let st = app.state::<AppState>();
@@ -229,6 +234,13 @@ pub fn run() {
             commands::account_sign_in,
             commands::workspace_set_account,
             commands::agent_answer,
+            commands::agent_request,
+            commands::access_prompts,
+            commands::access_answer,
+            commands::diagnostics,
+            commands::diagnostics_copy,
+            commands::logs_open,
+            commands::ui_error,
             commands::pty_paste,
             commands::pty_broadcast,
             commands::usage_summary,

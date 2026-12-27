@@ -357,9 +357,9 @@ fn main() {
     let cli = Cli::parse();
     // Hook mode must never break the agent: swallow all errors, exit 0.
     if let Cmd::Notify { from_hook: Some(agent), pane, .. } = &cli.cmd {
-        let _ = hooks_cmd::from_hook((*agent).into(), pane.clone());
+        let decision = hooks_cmd::from_hook((*agent).into(), pane.clone()).ok().flatten();
         // Some agents (Gemini CLI, Codex Stop) require JSON on stdout; `{}` means "no decision".
-        println!("{{}}");
+        println!("{}", decision.unwrap_or_else(|| json!({})));
         return;
     }
     if let Err(e) = run(cli) {

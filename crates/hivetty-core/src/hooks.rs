@@ -53,6 +53,9 @@ impl Agent {
 }
 
 pub const CLAUDE_EVENTS: &[&str] = &["Notification", "Stop", "SessionStart", "UserPromptSubmit"];
+/// Waits for a click in Hivetty while Claude Code's own prompt stays usable, so it may take long.
+pub const CLAUDE_APPROVAL_EVENT: &str = "PermissionRequest";
+const APPROVAL_TIMEOUT_SECS: u64 = 24 * 60 * 60;
 pub const GEMINI_EVENTS: &[&str] = &["AfterAgent", "Notification", "BeforeAgent"];
 pub const CODEX_EVENTS: &[&str] = &["Stop", "PermissionRequest"];
 pub const CURSOR_EVENTS: &[&str] = &["stop"];
@@ -99,7 +102,7 @@ pub fn nested_install(settings: &mut Value, events: &[&str], matcher: Option<&st
             if let Some(hs) = group.get_mut("hooks").and_then(Value::as_array_mut) {
                 for h in hs.iter_mut().filter(|h| is_ours(h)) {
                     found = true;
-                    if h.get("command") != entry.get("command") {
+                    if h.get("command") != entry.get("command") || h.get("timeout") != entry.get("timeout") {
                         *h = entry.clone();
                         changed = true;
                     }
@@ -143,7 +146,10 @@ pub fn nested_uninstall(settings: &mut Value) -> bool {
 /// Merge Hivetty hooks into a Claude Code settings.json value. Returns true if anything changed.
 pub fn claude_install(settings: &mut Value, exe_cmd: &str) -> bool {
     let entry = json!({ "type": "command", "command": hook_command(exe_cmd, Agent::Claude), "timeout": 10 });
-    nested_install(settings, CLAUDE_EVENTS, Some(""), &entry)
+    let wait = json!({ "type": "command", "command": hook_command(exe_cmd, Agent::Claude), "timeout": APPROVAL_TIMEOUT_SECS });
+    let a = nested_install(settings, CLAUDE_EVENTS, Some(""), &entry);
+    let b = nested_install(settings, &[CLAUDE_APPROVAL_EVENT], Some(""), &wait);
+    a || b
 }
 
 pub fn claude_uninstall(settings: &mut Value) -> bool {
@@ -317,7 +323,13 @@ pub fn parse_codex(payload: &Value) -> HookNotice {
     let body = match s(&["hook_event_name"]).as_deref() {
         // hooks.json events
         Some("Stop") => Some(s(&["last_assistant_message"]).map(|m| truncate(&m, 240)).unwrap_or_else(|| "Turn complete".into())),
-        Some("PermissionRequest") => Some("Codex needs your approval".into()),
+        Some("PermissionRequest") => Some(match crate::approval::describe("", payload) {
+            Some(r) => match crate::approval::summary(&r) {
+                (s, whole) if whole || s.ends_with('…') => s,
+                (s, _) => format!("{s} …"),
+            },
+            None => "Codex needs your approval".into(),
+        }),
         Some(_) => None,
         // legacy `notify` program payload
         None => match s(&["type"]).as_deref() {
@@ -462,6 +474,7 @@ mod tests {
         for ev in CLAUDE_EVENTS {
             assert!(s["hooks"][ev].to_string().contains("--from-hook claude"));
         }
+        assert_eq!(s["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"], 86400);
         // path change updates in place
         assert!(claude_install(&mut s, "\"D:/y/hivetty.exe\""));
         assert_eq!(s["hooks"]["Stop"].as_array().unwrap().len(), 2);
@@ -542,6 +555,8 @@ mod tests {
         assert_eq!((idle.body.is_some(), idle.state), (true, None));
         assert_eq!(parse_claude(&json!({"hook_event_name":"Stop"})).state, Some("finished"));
         assert_eq!(parse_codex(&json!({"hook_event_name":"PermissionRequest"})).state, Some("waiting"));
+        let c = parse_codex(&json!({"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"cargo publish"}}));
+        assert_eq!(c.body.as_deref(), Some("Wants to run: cargo publish"));
         let c = parse_codex(&json!({"type":"agent-turn-complete","last-assistant-message":"Done refactoring"}));
         assert_eq!(c.body.as_deref(), Some("Done refactoring"));
         let c = parse_codex(&json!({"hook_event_name":"Stop","session_id":"s1","last_assistant_message":"All green"}));

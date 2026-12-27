@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { chordsFor, prettyChord } from "../lib/keymap";
 import { panesOf, paneLabel, useStore } from "../state/store";
 import type { Id, Model } from "../types";
+import { PermissionRequests } from "./PermissionRequest";
 
 interface Item {
   pane: Id;
@@ -109,6 +110,7 @@ export function AttentionMenu() {
 
   const onListKey = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if (!(e.target as HTMLElement).classList.contains("att-item")) return; // scrolling a command
     e.preventDefault();
     const rows = [...(pop.current?.querySelectorAll<HTMLElement>(".att-item") ?? [])];
     const i = rows.indexOf(document.activeElement as HTMLElement);
@@ -171,13 +173,7 @@ export function AttentionMenu() {
                     {it.count > 1 && <span className="att-more"> +{it.count - 1}</span>}
                   </span>
                 </button>
-                {it.waiting && (
-                  <div className="att-answer" role="group" aria-label="Answer without switching">
-                    <button className="primary" title="Approve once (sends 1)" onClick={() => api.agentAnswer(it.pane, "allow")}>Allow</button>
-                    <button title="Approve and don't ask again (sends 2)" onClick={() => api.agentAnswer(it.pane, "always")}>Always</button>
-                    <button className="danger" title="Decline (sends Esc)" onClick={() => api.agentAnswer(it.pane, "deny")}>Deny</button>
-                  </div>
-                )}
+                {it.waiting && model.panes[it.pane] && <PermissionRequests pane={model.panes[it.pane]} onOpen={() => go(it.pane)} />}
                 </div>
               ))}
             </div>
