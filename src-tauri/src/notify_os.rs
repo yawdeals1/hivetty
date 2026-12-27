@@ -5,8 +5,8 @@ use tauri::image::Image;
 use tauri::{AppHandle, Manager, UserAttentionType};
 use tauri_plugin_notification::NotificationExt;
 
-/// `approve`: the agent asks for permission; offer Allow / Always allow / Deny buttons.
-pub fn toast(app: &AppHandle, n: &Notification, ws_name: &str, app_focused: bool, approve: bool) {
+/// `prompt`: the permission prompt this is about, when the toast shows all of it; offers Allow / Deny.
+pub fn toast(app: &AppHandle, n: &Notification, ws_name: &str, app_focused: bool, prompt: Option<String>) {
     let Some(win) = app.get_window("main") else { return };
     if app_focused {
         // The in-app ring/badge is enough when the user is looking at Hivetty.
@@ -21,7 +21,8 @@ pub fn toast(app: &AppHandle, n: &Notification, ws_name: &str, app_focused: bool
     let app = app.clone();
     // Window APIs round-trip through the main thread; never make PTY reader threads wait on that.
     std::thread::spawn(move || {
-        let mut b = app.notification().builder().id(crate::agents::toast_id(pane)).title(title).body(body);
+        let approve = prompt.is_some();
+        let mut b = app.notification().builder().id(crate::agents::toast_id(pane, prompt)).title(title).body(body);
         if approve {
             b = b.action_type_id(crate::agents::TOAST_APPROVE);
         }

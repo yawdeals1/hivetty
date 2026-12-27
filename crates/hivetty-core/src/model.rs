@@ -63,6 +63,9 @@ pub struct Pane {
     /// What the coding agent in this pane is doing, from its hooks (not saved with the session).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<AgentStatus>,
+    /// Permissions the agent is asking for right now, oldest first (never saved).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<crate::approval::ToolRequest>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +91,10 @@ pub struct AgentStatus {
     /// Last thing the agent said (finished turn text, or the permission it asks for).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// While waiting: which prompt this is, for agents answered with keystrokes. An answer must
+    /// name it, so a late click can't answer the next prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
 }
 
 /// A workspace made by "New agent workspace": a git worktree on its own branch.
@@ -218,7 +225,7 @@ impl Pane {
             PaneKind::Diff { root } => Some(root.clone()),
             _ => None,
         };
-        let mut p = Pane { id: Uuid::new_v4(), kind, title: None, cwd: None, local_cwd: None, unread: false, running: false, last_exit: None, exited: false, agent: None, git: None, ports: Vec::new(), resumable: false, status: None };
+        let mut p = Pane { id: Uuid::new_v4(), kind, title: None, cwd: None, local_cwd: None, unread: false, running: false, last_exit: None, exited: false, agent: None, git: None, ports: Vec::new(), resumable: false, status: None, requests: Vec::new() };
         p.set_cwd(cwd);
         if let Some(path) = media {
             p.show_media(path);

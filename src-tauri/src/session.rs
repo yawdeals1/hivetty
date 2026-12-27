@@ -84,7 +84,7 @@ pub fn load() -> Option<(Model, HashMap<PaneId, String>)> {
     let parsed: SessionFile = match serde_json::from_str(&text) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("hivetty: ignoring damaged session file: {e}");
+            hivetty_core::logln!("hivetty: ignoring damaged session file: {e}");
             let _ = std::fs::copy(file(), dir().join("last.damaged.json"));
             return None;
         }
@@ -92,7 +92,7 @@ pub fn load() -> Option<(Model, HashMap<PaneId, String>)> {
     let model = match session::restore(parsed) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("hivetty: can't restore session: {e}");
+            hivetty_core::logln!("hivetty: can't restore session: {e}");
             return None;
         }
     };
@@ -244,7 +244,7 @@ pub fn autosave(app: AppHandle) {
                 continue;
             }
             if let Err(e) = save(&app) {
-                eprintln!("hivetty: session autosave failed: {e:#}");
+                hivetty_core::logln!("hivetty: session autosave failed: {e:#}");
             }
         })
         .expect("spawn autosave");

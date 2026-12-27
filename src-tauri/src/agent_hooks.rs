@@ -29,8 +29,8 @@ pub fn ensure(app: &AppHandle) {
             let out = Command::new(&cli).args(["hooks", "setup"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output();
             match out {
                 Ok(o) if o.status.success() => {}
-                Ok(o) => eprintln!("agent hooks setup failed: {}", String::from_utf8_lossy(&o.stderr).trim()),
-                Err(e) => eprintln!("agent hooks setup: {e}"),
+                Ok(o) => hivetty_core::logln!("agent hooks setup failed: {}", String::from_utf8_lossy(&o.stderr).trim()),
+                Err(e) => hivetty_core::logln!("agent hooks setup: {e}"),
             }
         })
         .ok();

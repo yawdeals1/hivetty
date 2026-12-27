@@ -141,7 +141,7 @@ pub async fn install(app: &AppHandle, progress: Channel<Progress>) -> Result<(),
     let update = app.state::<UpdaterState>().pending.lock().take().ok_or("no update to install; check again")?;
     if app.state::<AppState>().config.lock().config.session.restore {
         if let Err(e) = crate::session::save(app) {
-            eprintln!("hivetty: saving session before update failed: {e:#}");
+            hivetty_core::logln!("hivetty: saving session before update failed: {e:#}");
         }
     }
     set(app, |s| s.state = "downloading");

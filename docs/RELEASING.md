@@ -11,6 +11,10 @@ every few hours:
 So **publishing a GitHub release is what rolls out an update.** `.github/workflows/release.yml`
 builds the installers for every published release and attaches them with `latest.json`.
 
+Every build runs `scripts/test.ps1` first (UI types, build and tests, and the Rust tests), so a
+release or nightly whose tests fail publishes nothing. `.github/workflows/ci.yml` runs the same
+script on each push to `main` and each pull request.
+
 ## One-time setup
 
 - **Updater key (required).** Updates are verified against the public key in
@@ -45,7 +49,8 @@ builds the installers for every published release and attaches them with `latest
 3. Optional: submit `winget-manifests.zip`'s contents to `microsoft/winget-pkgs` under
    `manifests\h\Hivetty\Hivetty\<version>\`.
 
-To build a release by hand instead, run `scripts/release.ps1` (see its header) and upload
+To build a release by hand instead, run `scripts/release.ps1` (see its header; `-SkipTests` skips
+the tests if they just passed on this commit) and upload
 `dist\stable\<version>\*` with `gh release upload`. A release that already has `latest.json`
 attached when it's published is left alone by the workflow (run the workflow manually with the
 tag to rebuild it).

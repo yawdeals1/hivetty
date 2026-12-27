@@ -5,6 +5,7 @@ import { paneLabel, useStore } from "../state/store";
 import { closeOverlay } from "./Overlays";
 import type { AccountUsage, AgentState, Id, RoutingStatus } from "../types";
 import { UsageHistory } from "./UsageHistory";
+import { PermissionRequests } from "./PermissionRequest";
 import {
   agentLabel,
   agentPanes,
@@ -244,7 +245,6 @@ function Card({ l, now, selected, onToggle, onGo, tokens }: { l: Located; now: n
   const agent = pane.status?.agent ?? pane.agent?.agent;
   const since = pane.status?.since;
   const git = pane.git;
-  const answer = (c: "allow" | "always" | "deny") => api.agentAnswer(pane.id, c).catch((e) => window.alert(String(e)));
   return (
     <div className={`board-card ${state} ${selected ? "selected" : ""}`}>
       <div className="card-top">
@@ -277,14 +277,8 @@ function Card({ l, now, selected, onToggle, onGo, tokens }: { l: Located; now: n
         )}
       </div>
       <div className={`card-msg ${pane.status?.message ? "" : "dim"}`}>{pane.status?.message ?? (state === "idle" ? "No turn yet." : "")}</div>
+      {state === "waiting" && <PermissionRequests pane={pane} onOpen={onGo} />}
       <div className="card-actions">
-        {state === "waiting" && (
-          <>
-            <button className="primary" onClick={() => answer("allow")} title="Approve once (sends 1)">Allow</button>
-            <button onClick={() => answer("always")} title="Approve and don't ask again (sends 2)">Always</button>
-            <button className="danger" onClick={() => answer("deny")} title="Decline (sends Esc)">Deny</button>
-          </>
-        )}
         <span className="spacer" />
         {git && (
           <button

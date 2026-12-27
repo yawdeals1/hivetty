@@ -13,7 +13,7 @@ export function BrowserPane({ pane, focused, multi }: { pane: Pane; focused: boo
   const [sel, setSel] = useState(-1);
   const [importing, setImporting] = useState(false);
   // Native webviews always draw above the HTML UI, so hide them while any overlay is open.
-  const overlay = useStore((s) => s.overlay !== null || s.menuOpen);
+  const overlay = useStore((s) => s.overlay !== null || s.menuOpen || s.asking);
   const flash = useStore((s) => s.flashPane === pane.id);
   const fs = useStore((s) => s.fullscreen);
   const isFull = fs?.pane === pane.id;

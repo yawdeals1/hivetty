@@ -474,7 +474,7 @@ fn spawn_move(app: &AppHandle, pane: PaneId, agent: &str, session: &str, carry_o
             let r = move_session(&app, pane, &agent, &session, carry_on);
             state().lock().busy.retain(|p| *p != pane);
             if let Err(e) = r {
-                eprintln!("hivetty: moving {agent} session {session}: {e:#}");
+                hivetty_core::logln!("hivetty: moving {agent} session {session}: {e:#}");
                 let cmd = crate::session::resume_command(&agent, &session).unwrap_or_default();
                 crate::app::deliver_notification(
                     &app,

@@ -142,10 +142,11 @@ fn login_shell(app: &AppHandle, distro: &str) -> String {
 
 /// WSLENV with Hivetty's variables added, so `hivetty.exe` works from inside WSL.
 pub fn wslenv() -> String {
+    use hivetty_core::auth::ENV_TOKEN;
     use hivetty_core::protocol::{ENV_PANE, ENV_PIPE, ENV_WORKSPACE};
     let existing = std::env::var("WSLENV").unwrap_or_default();
     let mut parts: Vec<String> = existing.split(':').filter(|s| !s.is_empty()).map(str::to_string).collect();
-    for v in [ENV_PIPE, ENV_PANE, ENV_WORKSPACE] {
+    for v in [ENV_PIPE, ENV_PANE, ENV_WORKSPACE, ENV_TOKEN] {
         if !parts.iter().any(|p| p.split('/').next() == Some(v)) {
             parts.push(v.to_string());
         }

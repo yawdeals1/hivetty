@@ -55,6 +55,19 @@ impl Conn {
     }
 }
 
+/// Ask the host itself; one that only listens to Hivetty is asked through the app, which wants a
+/// click.
+fn act(c: &mut Conn, op: &str, params: Value) -> Result<()> {
+    match c.call(op, params.clone()) {
+        Err(e) if e.to_string().starts_with("not allowed") => {
+            let mut app = crate::client::Client::connect().context("open Hivetty first: only it can control the session host")?;
+            app.call(if op == "kill" { "host.kill" } else { "host.stop" }, params)?;
+            Ok(())
+        }
+        r => r.map(|_| ()),
+    }
+}
+
 pub fn run(cmd: HostCmd, json_out: bool) -> Result<()> {
     let Some(mut c) = Conn::open()? else {
         if json_out {
@@ -105,13 +118,13 @@ pub fn run(cmd: HostCmd, json_out: bool) -> Result<()> {
                 [] => return Err(anyhow!("no hosted shell matches {pane}")),
                 _ => bail!("{pane} matches {} shells; give more of the id", ids.len()),
             };
-            c.call("kill", json!({ "pane": id }))?;
+            act(&mut c, "kill", json!({ "pane": id }))?;
             if !json_out {
                 println!("killed {id}");
             }
         }
         HostCmd::Stop => {
-            c.call("shutdown", json!({}))?;
+            act(&mut c, "shutdown", json!({}))?;
             if !json_out {
                 println!("Session host stopped");
             }

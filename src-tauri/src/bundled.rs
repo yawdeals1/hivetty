@@ -45,7 +45,7 @@ pub fn installed_copy(name: &str, sub: &str) -> Option<PathBuf> {
             let _ = std::fs::create_dir_all(&dir);
             if let Err(e) = std::fs::copy(&src, &dst) {
                 if !dst.is_file() {
-                    eprintln!("hivetty: couldn't copy {name} to {}: {e}", dir.display());
+                    hivetty_core::logln!("hivetty: couldn't copy {name} to {}: {e}", dir.display());
                     return None;
                 }
             }

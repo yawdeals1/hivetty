@@ -52,6 +52,13 @@ struct Host {
     sessions: Mutex<HashMap<Uuid, Arc<Sess>>>,
     clients: AtomicUsize,
     next_conn: AtomicU64,
+    /// Clients must know this to touch a shell. None: started by hand, for testing.
+    token: Option<String>,
+}
+
+/// What a client that hasn't signed in may ask.
+fn is_open(op: &str) -> bool {
+    matches!(op, "hello" | "auth" | "list")
 }
 
 fn now_ms() -> u64 {
@@ -59,6 +66,7 @@ fn now_ms() -> u64 {
 }
 
 fn log(msg: &str) {
+    hivetty_core::logfile::write(msg);
     if let Some(p) = std::env::var_os("HIVETTY_HOST_LOG") {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
             let _ = writeln!(f, "[{}] {msg}", now_ms());
@@ -67,6 +75,13 @@ fn log(msg: &str) {
 }
 
 fn main() {
+    // Out of the environment first, so no shell inherits it.
+    let token = std::env::var(hivetty_core::auth::ENV_HOST_TOKEN).ok();
+    std::env::remove_var(hivetty_core::auth::ENV_HOST_TOKEN);
+    let data = std::env::var_os("HIVETTY_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("APPDATA").map(|d| std::path::PathBuf::from(d).join("Hivetty")));
+    if let Some(d) = data {
+        hivetty_core::logfile::init(&d.join("logs"), "host");
+    }
     let mut pipe = None;
     let mut idle = Duration::from_secs(20);
     let mut args = std::env::args().skip(1);
@@ -86,10 +101,10 @@ fn main() {
     hivetty_core::conpty::use_bundled(here.as_deref().and_then(hivetty_core::conpty::bundled_dir).as_deref());
     let pipe = pipe.unwrap_or_else(|| hostproto::host_pipe_name(&std::env::var("USERNAME").unwrap_or_else(|_| "user".into())));
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
-    rt.block_on(serve(pipe, idle));
+    rt.block_on(serve(pipe, idle, token));
 }
 
-async fn serve(pipe: String, idle: Duration) {
+async fn serve(pipe: String, idle: Duration, token: Option<String>) {
     let mut server = match ServerOptions::new().first_pipe_instance(true).reject_remote_clients(true).create(&pipe) {
         Ok(s) => s,
         Err(e) => {
@@ -99,7 +114,7 @@ async fn serve(pipe: String, idle: Duration) {
         }
     };
     log(&format!("host {} listening on {pipe}", std::process::id()));
-    let host = Arc::new(Host::default());
+    let host = Arc::new(Host { token, ..Default::default() });
     {
         let host = host.clone();
         tokio::spawn(async move { idle_watch(host, idle).await });
@@ -149,6 +164,7 @@ async fn client(host: Arc<Host>, conn: NamedPipeServer) {
             }
         }
     });
+    let mut trusted = host.token.is_none();
     loop {
         let mut len = [0u8; 4];
         if r.read_exact(&mut len).await.is_err() {
@@ -160,6 +176,7 @@ async fn client(host: Arc<Host>, conn: NamedPipeServer) {
             break;
         }
         match hostproto::decode_body(&body) {
+            Ok(Frame::Data(..)) if !trusted => {}
             Ok(Frame::Data(pane, data)) => {
                 let s = host.sessions.lock().get(&pane).cloned();
                 if let Some(s) = s {
@@ -168,7 +185,16 @@ async fn client(host: Arc<Host>, conn: NamedPipeServer) {
             }
             Ok(Frame::Control(req)) => {
                 let rid = req.get("id").cloned();
-                let reply = match handle(&host, id, &tx, &req) {
+                let op = req["op"].as_str().unwrap_or("");
+                if op == "auth" && host.token.as_deref().is_some_and(|t| hivetty_core::auth::same(t, req["token"].as_str().unwrap_or(""))) {
+                    trusted = true;
+                }
+                let result = match op {
+                    "auth" if trusted => Ok(json!({})),
+                    op if trusted || (is_open(op) && op != "auth") => handle(&host, id, &tx, &req),
+                    _ => Err("not allowed: only Hivetty can control its session host".to_string()),
+                };
+                let reply = match result {
                     Ok(mut v) => {
                         v["ok"] = json!(true);
                         v
@@ -180,7 +206,7 @@ async fn client(host: Arc<Host>, conn: NamedPipeServer) {
                     reply["id"] = rid;
                     let _ = tx.send(hostproto::encode_control(&reply));
                 }
-                if req["op"] == "shutdown" {
+                if trusted && req["op"] == "shutdown" {
                     tokio::time::sleep(Duration::from_millis(150)).await;
                     std::process::exit(0);
                 }
@@ -215,6 +241,7 @@ fn handle(host: &Arc<Host>, conn: u64, tx: &Tx, req: &Value) -> Result<Value, St
             "version": env!("CARGO_PKG_VERSION"),
             "pid": std::process::id(),
             "sessions": host.sessions.lock().len(),
+            "auth": host.token.is_some(),
         })),
         "spawn" => {
             let pane = pane_of(req)?;

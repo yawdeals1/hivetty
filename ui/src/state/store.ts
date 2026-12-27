@@ -34,6 +34,8 @@ interface UiState {
   flashPane: Id | null;
   /** A dropdown/context menu is open (native browser webviews must hide). */
   menuOpen: boolean;
+  /** A program is asking for a click (see AccessPrompt). */
+  asking: boolean;
   /** transient per-pane status lines (uploads) */
   paneStatus: Record<Id, PaneStatus>;
   update: UpdateStatus | null;
@@ -76,6 +78,7 @@ export const useStore = create<UiState>((set) => ({
   fontSize: 14,
   flashPane: null,
   menuOpen: false,
+  asking: false,
   paneStatus: {},
   update: null,
   updateProgress: null,

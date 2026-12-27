@@ -287,13 +287,24 @@ fn read_stdin(limit: u64, wait: Duration) -> String {
     rx.recv_timeout(wait).unwrap_or_default()
 }
 
-/// Hook entry point. Only acts inside a Hivetty pane; never blocks or fails the agent.
-pub fn from_hook(agent: Agent, pane: Option<String>) -> Result<()> {
-    let Some(pane) = pane.or_else(|| std::env::var(ENV_PANE).ok()) else { return Ok(()) };
+/// Hook entry point. Only acts inside a Hivetty pane; never fails the agent. Returns a decision for
+/// Claude Code's PermissionRequest (which waits for the user), else None.
+pub fn from_hook(agent: Agent, pane: Option<String>) -> Result<Option<Value>> {
+    let Some(pane) = pane.or_else(|| std::env::var(ENV_PANE).ok()) else { return Ok(None) };
     // Codex's legacy `notify` program gets the payload as its last argument; everything else
     // (including Codex hooks.json) pipes it on stdin.
     let arg_payload = std::env::args().last().and_then(|a| serde_json::from_str::<Value>(&a).ok()).filter(Value::is_object);
     let payload = arg_payload.unwrap_or_else(|| serde_json::from_str(&read_stdin(1 << 20, Duration::from_secs(3))).unwrap_or(Value::Null));
+    if agent == Agent::Claude && payload["hook_event_name"] == hooks::CLAUDE_APPROVAL_EVENT {
+        // Only where a prompt is on screen too. `claude -p` would otherwise hang here instead of
+        // being denied at once.
+        if std::env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|e| e != "cli") {
+            return Ok(None);
+        }
+        let mut c = Client::connect_timeout(Duration::from_millis(800))?;
+        let v = c.call("agent.permission", json!({ "pane": pane, "agent": agent.id(), "payload": payload }))?;
+        return Ok(Some(v["decision"].clone()).filter(Value::is_object));
+    }
     let mut n = hooks::parse(agent, &payload);
     if agent == Agent::Claude && payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop") {
         if let Some(text) = n.transcript_path.as_deref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| hooks::claude_last_assistant_text(&t)) {
@@ -307,10 +318,14 @@ pub fn from_hook(agent: Agent, pane: Option<String>) -> Result<()> {
     }
     // Before the notification, so a permission toast knows to offer Allow / Deny.
     if let Some(state) = n.state {
-        let _ = c.call("agent.status", json!({ "pane": pane, "agent": agent.id(), "state": state, "message": n.body }));
+        let r = c.call("agent.status", json!({ "pane": pane, "agent": agent.id(), "state": state, "message": n.body }));
+        // Claude's reminder about a prompt Hivetty already shows
+        if state == "waiting" && r.is_ok_and(|r| r["repeat"] == true) {
+            return Ok(None);
+        }
     }
     if let Some(body) = n.body {
         c.call("notify", json!({ "pane": pane, "title": n.title, "body": body }))?;
     }
-    Ok(())
+    Ok(None)
 }

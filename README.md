@@ -37,8 +37,14 @@ you when one of them needs you, and it can keep their shells running after you c
   approval, finished or idle, with elapsed time, branch, last message and token use. The
   sidebar shows the same states per workspace.
 - **Answer permission prompts without switching.** When an agent asks for approval, the toast,
-  the "Needs you" menu and the board offer Allow / Always / Deny. They send the agent's own keys
-  (`1` / `2` / Esc for Claude Code, `y` / `a` / Esc for Codex) to that pane.
+  the "Needs you" menu and the board let you allow or deny it. For Claude Code they show the exact
+  command or diff, and your answer goes back through its `PermissionRequest` hook, so it can only
+  answer the prompt you clicked. "Always" appears when Claude Code offers a lasting permission, and
+  says what it grants. Other agents are answered with their own keys (`y` / `a` / Esc for Codex),
+  and only while that same prompt is waiting.
+- **Agents stay in their own workspace.** A program in a pane can drive its own workspace and the
+  ones it created. Reaching into another one, changing settings or importing cookies needs a click
+  in the window. See [What programs may do](#what-programs-may-do).
 - **One-click agent worktrees** (Ctrl+Alt+Shift+N). "New agent workspace" creates a branch and
   a git worktree next to the repository (`<repo>.worktrees\<branch>`), opens a workspace there
   and starts Claude Code or Codex. Parallel agents never edit each other's checkout. "Remove
@@ -66,7 +72,8 @@ you when one of them needs you, and it can keep their shells running after you c
 - **Session recording** (Ctrl+Alt+Shift+R, or `hivetty record start|stop`). Records a pane's
   output (never your keystrokes) to an asciicast `.cast` file in `Documents\Hivetty\recordings`.
   Replay it in Hivetty (Ctrl+click the path, `hivetty open file.cast`, or "Replay a
-  Recording…"), or share it with asciinema.
+  Recording…"), or share it with asciinema. Values that look like secrets are masked as it
+  records; watch a recording before you share it, because no pattern catches everything.
 - **Inline images.** Programs can print Sixel images (`chafa -f sixel`, `img2sixel`, matplotlib
   sixel backends) right in the terminal. The iTerm2 protocol works too, but ConPTY doesn't
   reserve room for those images, so text printed after one can cover it; prefer Sixel.
@@ -87,8 +94,8 @@ you when one of them needs you, and it can keep their shells running after you c
   aliases all work. You can upload files by dropping them on a pane.
 - **Scriptable CLI.** `hivetty` controls everything from any shell or agent, and `--json`
   gives machine-readable output.
-- **Secret redaction.** Values that look like secrets are masked before session files and
-  scrollback are written to disk.
+- **Secret redaction.** Values that look like secrets are masked before session files,
+  scrollback, recordings and logs are written to disk.
 - **Custom commands per project.** Define them in a project's `hivetty.json`.
 - **Light and dark themes.** There are dark and light terminal and interface themes. With
   "Follow Windows" (Settings → Appearance), Hivetty switches between a dark pair and a light pair
@@ -118,8 +125,7 @@ Hivetty learns that an agent finished or is waiting for you through the agent's 
 Each agent is set up to run one command, `hivetty notify --from-hook <agent>`, which reads the
 hook's payload and marks the pane the agent runs in. That pane, its tab and its workspace light
 up, a chime plays, and a Windows notification pops up if you aren't looking at that pane. The
-same events drive the agent status board and the Allow / Always / Deny buttons on permission
-prompts.
+same events drive the agent status board and the buttons that answer permission prompts.
 
 ### Set up
 
@@ -137,7 +143,7 @@ any agent sessions that are already running so they load the new hooks.
 
 | Agent | `--agent` | File Hivetty edits | Events |
 | --- | --- | --- | --- |
-| Claude Code | `claude` | `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) | `Notification`, `Stop`, `SessionStart`, `UserPromptSubmit` |
+| Claude Code | `claude` | `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) | `Notification`, `Stop`, `SessionStart`, `UserPromptSubmit`, `PermissionRequest` |
 | Codex | `codex` | `~/.codex/hooks.json` (or `$CODEX_HOME`) | `Stop`, `PermissionRequest` |
 | Gemini CLI | `gemini` | `~/.gemini/settings.json` | `AfterAgent`, `Notification`, `BeforeAgent` |
 | Copilot CLI | `copilot` | `~/.copilot/hooks/hivetty.json` (or `$COPILOT_HOME`) | `agentStop`, permission and input `notification`s |
@@ -174,13 +180,17 @@ Code, in `~/.claude/settings.json`:
     "Notification":     [{ "matcher": "", "hooks": [{ "type": "command", "command": "hivetty notify --from-hook claude", "timeout": 10 }] }],
     "Stop":             [{ "matcher": "", "hooks": [{ "type": "command", "command": "hivetty notify --from-hook claude", "timeout": 10 }] }],
     "SessionStart":     [{ "matcher": "", "hooks": [{ "type": "command", "command": "hivetty notify --from-hook claude", "timeout": 10 }] }],
-    "UserPromptSubmit": [{ "matcher": "", "hooks": [{ "type": "command", "command": "hivetty notify --from-hook claude", "timeout": 10 }] }]
+    "UserPromptSubmit": [{ "matcher": "", "hooks": [{ "type": "command", "command": "hivetty notify --from-hook claude", "timeout": 10 }] }],
+    "PermissionRequest": [{ "matcher": "", "hooks": [{ "type": "command", "command": "hivetty notify --from-hook claude", "timeout": 86400 }] }]
   }
 }
 ```
 
 `Notification` and `Stop` raise the alert. `SessionStart` and `UserPromptSubmit` only keep the
-status board's working / idle state accurate.
+status board's working / idle state accurate. `PermissionRequest` waits for your click in Hivetty,
+which is why its timeout is long. Claude Code's own prompt stays usable meanwhile: answer in
+whichever place you like. Without this hook, Hivetty shows that Claude Code is waiting but you
+answer in the terminal.
 
 Any other tool, script or CI job can raise the same alert with a plain notification:
 
@@ -238,6 +248,22 @@ hivetty completion powershell | Out-String | Invoke-Expression
 
 Run `hivetty --help` (or `hivetty <command> --help`) for every option.
 
+### What programs may do
+
+Each pane gets its own identity (`HIVETTY_TOKEN`, checked against the process that is calling), and
+the CLI is limited by it:
+
+- **Freely:** list things, send notifications, create workspaces, and type into, read, split or
+  close panes in the caller's own workspace and in workspaces it created.
+- **After a click in the Hivetty window:** the same in any other workspace (allow it once, or until
+  the calling pane closes), and everything from a program outside Hivetty (once, or for 10 minutes).
+- **After a click every time:** change a setting, import cookies or history, install an update,
+  stop the session host, or type into a pane whose agent is asking for permission.
+- **Never:** answer a permission prompt. Only the window and the notification can.
+
+This keeps agents and scripts from interfering with each other or approving their own requests. It
+isn't a sandbox: a program running as you can still edit your files, including Hivetty's own config.
+
 **tmux shim.** Inside Hivetty a `tmux.exe` that speaks enough of tmux's CLI is also on `PATH`, so
 tools that drive tmux (such as Claude Code agent teams) get real Hivetty splits.
 
@@ -265,7 +291,13 @@ pnpm install
 pnpm dev        # run in development
 pnpm build      # build NSIS + MSI installers
 cargo test      # run the Rust tests
+.\scripts\test.ps1   # everything CI checks: UI types, build and tests, Rust tests
 ```
+
+## Reporting a problem
+
+Settings → Updates → **Copy diagnostics** puts versions, the latest crash and the end of the log on
+the clipboard, with secret-looking values masked. The files are in `%APPDATA%\Hivetty\logs`.
 
 ## Project layout
 

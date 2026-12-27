@@ -34,6 +34,8 @@ param(
     [string]$UpdateEndpoint,
     [string]$Notes = '',
     [switch]$SkipMsi,
+    # Don't run the tests first (only when they just passed on this very commit)
+    [switch]$SkipTests,
     # LOCAL TESTING ONLY: let the updater use plain http (e.g. a 127.0.0.1 test server).
     [switch]$InsecureUpdates
 )
@@ -53,6 +55,8 @@ $buildMsi = ($Channel -eq 'stable') -and -not $SkipMsi
 $targets = @('nsis')
 if ($buildMsi) { $targets += 'msi' }
 Write-Host "== Hivetty $Version ($Channel): $($targets -join ', ')"
+
+if ($SkipTests) { Write-Warning 'SkipTests: building without running the tests.' } else { & (Join-Path $PSScriptRoot 'test.ps1') }
 
 # Updater signing key
 if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {

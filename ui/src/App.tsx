@@ -10,6 +10,7 @@ import { commandActionId, refreshCommands, refreshRecordings, runAction } from "
 import { promptActionId } from "./lib/prompts";
 import { disposeMissingPlayers } from "./lib/mediaplayers";
 import { applySettings, disposeMissing, flushScrollback, pickTheme, refitAll, settingsFromConfig } from "./lib/terminals";
+import { AccessPrompt } from "./components/AccessPrompt";
 import { Sidebar } from "./components/Sidebar";
 import { TabBar } from "./components/TabBar";
 import { SurfaceView } from "./components/PaneTree";
@@ -290,6 +291,7 @@ export default function App() {
         {overlay === "saveTemplate" && <SaveTemplateDialog />}
         {overlay === "welcome" && <Welcome />}
       </Suspense>
+      <AccessPrompt />
       <Announcer />
     </div>
   );

@@ -43,7 +43,9 @@ impl Client {
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         let id = self.next;
         self.next += 1;
-        let mut line = serde_json::to_vec(&Request::new(id, method, params))?;
+        let mut req = Request::new(id, method, params);
+        req.token = std::env::var(hivetty_core::auth::ENV_TOKEN).ok();
+        let mut line = serde_json::to_vec(&req)?;
         line.push(b'\n');
         self.w.write_all(&line)?;
         self.w.flush()?;
